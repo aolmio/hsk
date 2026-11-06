@@ -1,999 +1,1540 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="light">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Dynamic HSK 1-6 Hub (Powered by GitHub Open Data)</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>HSK 1–6 Pro Hub | Adaptive PC & Mobile Chinese Learning Platform</title>
+<script src="https://cdn.jsdelivr.net/npm/hanzi-writer@3.5/dist/hanzi-writer.min.js"></script>
 <style>
 :root {
---primary: #d90429;
---primary-dark: #8d0801;
---secondary: #ffb703;
---bg-color: #f4f6f9;
---text-color: #2b2d42;
---card-bg: #ffffff;
---border-color: #dee2e6;
---code-bg: #f1f3f5;
+--primary: #e11d48;
+--primary-hover: #be123c;
+--primary-soft: rgba(225, 29, 72, 0.1);
+--accent: #f59e0b;
+--bg-body: #f8fafc;
+--bg-surface: #ffffff;
+--bg-elevated: #f1f5f9;
+--text-main: #0f172a;
+--text-muted: #64748b;
+--border: #e2e8f0;
+--radius-lg: 16px;
+--radius-md: 12px;
+--radius-sm: 8px;
+--shadow: 0 4px 20px -2px rgba(15, 23, 42, 0.06);
+--sidebar-w: 270px;
+--header-h: 64px;
+--bottom-nav-h: 68px;
 }
-* {
-box-sizing: border-box;
-margin: 0;
-padding: 0;
-}
-body {
-font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
-line-height: 1.6;
-background-color: var(--bg-color);
-color: var(--text-color);
-}
-header {
-background: linear-gradient(135deg, var(--primary-dark), var(--primary));
-color: white;
-text-align: center;
-padding: 2.5rem 1rem;
-box-shadow: 0 4px 12px rgba(0,0,0,0.15);
-}
-header h1 {
-font-size: 2.4rem;
-margin-bottom: 0.5rem;
-letter-spacing: 0.5px;
-}
-header p {
-font-size: 1.1rem;
-opacity: 0.9;
-max-width: 750px;
-margin: 0 auto 1.2rem auto;
-}
-.repo-badges {
-display: flex;
-justify-content: center;
-gap: 0.75rem;
-flex-wrap: wrap;
-}
-.badge {
-background: rgba(0, 0, 0, 0.25);
-color: #fff;
-padding: 0.4rem 0.9rem;
-border-radius: 20px;
-font-size: 0.85rem;
-text-decoration: none;
-border: 1px solid rgba(255,255,255,0.3);
-transition: all 0.2s;
-display: inline-flex;
-align-items: center;
-gap: 0.4rem;
-}
-.badge:hover {
-background: var(--secondary);
-color: var(--text-color);
-border-color: var(--secondary);
-font-weight: 600;
-}
-nav {
-background-color: #2b2d42;
-position: sticky;
-top: 0;
-z-index: 100;
-display: flex;
-justify-content: center;
-flex-wrap: wrap;
-box-shadow: 0 2px 8px rgba(0,0,0,0.15);
-}
-nav button {
-background: none;
-border: none;
-color: #adb5bd;
-padding: 1rem 1.4rem;
-font-size: 1rem;
-font-weight: 600;
-cursor: pointer;
-transition: all 0.25s ease;
-border-bottom: 3px solid transparent;
-}
-nav button:hover {
-color: white;
-background-color: rgba(255,255,255,0.05);
-}
-nav button.active {
-color: var(--secondary);
-border-bottom-color: var(--secondary);
-background-color: rgba(0,0,0,0.2);
-}
-main {
-max-width: 1250px;
-margin: 2rem auto;
-padding: 0 1rem;
-}
-.card {
-background: var(--card-bg);
-border-radius: 10px;
-padding: 1.75rem;
-margin-bottom: 1.75rem;
-box-shadow: 0 2px 12px rgba(0,0,0,0.04);
-border: 1px solid var(--border-color);
-}
-h2 {
-color: var(--primary-dark);
-border-bottom: 3px solid var(--secondary);
-padding-bottom: 0.4rem;
-margin-bottom: 1.25rem;
-display: inline-block;
-}
-h3 {
-margin: 1.2rem 0 0.8rem 0;
-color: #1d3557;
-}
-.level-header {
-display: flex;
-justify-content: space-between;
-align-items: flex-start;
-flex-wrap: wrap;
-gap: 1rem;
-border-bottom: 1px solid var(--border-color);
-padding-bottom: 1.25rem;
-margin-bottom: 1.25rem;
-}
-.stats-bar {
-display: flex;
-gap: 1rem;
-flex-wrap: wrap;
-}
-.stat-pill {
-background: #fff3cd;
-border: 1px solid #ffecb5;
-color: #664d03;
-padding: 0.4rem 0.9rem;
-border-radius: 6px;
-font-size: 0.9rem;
-font-weight: 600;
-}
-.controls-bar {
-display: flex;
-justify-content: space-between;
-align-items: center;
-flex-wrap: wrap;
-gap: 1rem;
-margin-bottom: 1.5rem;
-background: var(--code-bg);
-padding: 1rem;
-border-radius: 8px;
-}
-.sub-tabs {
-display: flex;
-gap: 0.5rem;
-flex-wrap: wrap;
-}
-.sub-tab-btn {
-padding: 0.55rem 1.1rem;
-border: 1px solid #ced4da;
-background: white;
-border-radius: 6px;
-cursor: pointer;
-font-weight: 600;
-color: var(--text-color);
-transition: all 0.2s;
-}
-.sub-tab-btn.active {
-background: var(--primary);
-color: white;
-border-color: var(--primary);
-}
-.search-wrapper {
-display: flex;
-gap: 0.5rem;
-align-items: center;
-flex-grow: 1;
-max-width: 450px;
-}
-.search-input {
-width: 100%;
-padding: 0.55rem 1rem;
-border: 1px solid #ced4da;
-border-radius: 6px;
-font-size: 0.95rem;
-}
-.version-select {
-padding: 0.55rem;
-border: 1px solid #ced4da;
-border-radius: 6px;
-background: white;
-font-weight: 600;
-}
-.vocab-grid {
-display: grid;
-grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
-gap: 1rem;
-}
-.vocab-item {
-border: 1px solid var(--border-color);
-border-radius: 8px;
-padding: 1.1rem;
-background: white;
-transition: transform 0.15s ease, box-shadow 0.15s ease;
-display: flex;
-flex-direction: column;
-justify-content: space-between;
-cursor: pointer;
-}
-.vocab-item:hover {
-transform: translateY(-3px);
-box-shadow: 0 6px 15px rgba(0,0,0,0.08);
-border-color: var(--primary);
-}
-.vocab-top {
-display: flex;
-justify-content: space-between;
-align-items: baseline;
-margin-bottom: 0.4rem;
-}
-.hanzi {
-font-size: 1.7rem;
-font-weight: 700;
-color: var(--primary-dark);
-}
-.pos-tag {
-font-size: 0.75rem;
-background: #e9ecef;
-color: #495057;
-padding: 0.15rem 0.45rem;
-border-radius: 4px;
-font-family: monospace;
-}
-.pinyin {
-color: #d90429;
-font-weight: 600;
-font-size: 1rem;
-margin-bottom: 0.4rem;
-}
-.meaning {
-font-size: 0.9rem;
-color: #495057;
-display: -webkit-box;
--webkit-line-clamp: 3;
--webkit-box-orient: vertical;
-overflow: hidden;
-}
-.grammar-list {
-display: flex;
-flex-direction: column;
-gap: 1rem;
-}
-.grammar-item {
-border: 1px solid var(--border-color);
-border-left: 5px solid var(--primary);
-border-radius: 6px;
-padding: 1.1rem 1.4rem;
-background: white;
-}
-.grammar-header {
-display: flex;
-justify-content: space-between;
-align-items: flex-start;
-gap: 1rem;
-flex-wrap: wrap;
-margin-bottom: 0.5rem;
-}
-.grammar-title {
-font-size: 1.15rem;
-font-weight: 700;
-color: var(--text-color);
-}
-.wiki-link {
-font-size: 0.85rem;
-color: var(--primary);
-text-decoration: none;
-font-weight: 600;
-border: 1px solid var(--primary);
-padding: 0.2rem 0.6rem;
-border-radius: 4px;
-}
-.wiki-link:hover {
-background: var(--primary);
-color: white;
-}
-.grammar-structure {
-display: inline-block;
-font-family: monospace;
-background: #fff3cd;
-color: #856404;
-padding: 0.25rem 0.6rem;
-border-radius: 4px;
-font-weight: 600;
-margin-bottom: 0.75rem;
-font-size: 0.95rem;
-}
-.grammar-example {
-background: var(--code-bg);
-padding: 0.75rem 1rem;
-border-radius: 6px;
-margin-top: 0.4rem;
-}
-.ex-zh {
-font-size: 1.15rem;
-font-weight: 600;
-color: var(--primary-dark);
-}
-.ex-py {
-font-size: 0.9rem;
-color: #6c757d;
-font-style: italic;
-}
-.ex-en {
-font-size: 0.95rem;
-color: #212529;
-margin-top: 0.2rem;
-}
-.stroke-container {
-display: flex;
-flex-direction: column;
-align-items: center;
-padding: 1.5rem;
-text-align: center;
-}
-.stroke-controls {
-display: flex;
-gap: 0.5rem;
-margin-bottom: 1.5rem;
-flex-wrap: wrap;
-justify-content: center;
-}
-.stroke-input {
-padding: 0.5rem 0.8rem;
-font-size: 1.2rem;
-width: 140px;
-text-align: center;
-border: 2px solid var(--primary);
-border-radius: 6px;
-}
-.btn-action {
-padding: 0.5rem 1rem;
-background: var(--primary);
-color: white;
-border: none;
-border-radius: 6px;
-cursor: pointer;
-font-weight: 600;
-}
-.btn-action:hover {
-background: var(--primary-dark);
-}
-#hanzi-target {
-display: flex;
-gap: 1rem;
-flex-wrap: wrap;
-justify-content: center;
-margin: 1rem 0;
-}
-.char-box {
-border: 2px dashed #ced4da;
-border-radius: 8px;
-background: #fff;
-box-shadow: inset 0 0 8px rgba(0,0,0,0.03);
-}
-.pagination {
-display: flex;
-justify-content: center;
-align-items: center;
-gap: 1rem;
-margin-top: 1.75rem;
-padding-top: 1rem;
-border-top: 1px solid var(--border-color);
-}
-.loader {
-text-align: center;
-padding: 3rem;
-font-size: 1.1rem;
-color: #6c757d;
-}
-.spinner {
-width: 40px;
-height: 40px;
-border: 4px solid #f3f3f3;
-border-top: 4px solid var(--primary);
-border-radius: 50%;
-animation: spin 1s linear infinite;
-margin: 0 auto 1rem auto;
-}
-@keyframes spin {
-0% { transform: rotate(0deg); }
-100% { transform: rotate(360deg); }
-}
-table {
-width: 100%;
-border-collapse: collapse;
-margin: 1rem 0;
-}
-th, td {
-padding: 0.85rem 1rem;
-text-align: left;
-border-bottom: 1px solid var(--border-color);
-}
-th {
-background: #2b2d42;
-color: white;
-}
-.source-box {
-background: #e9ecef;
-padding: 0.75rem 1rem;
-border-radius: 6px;
-font-size: 0.85rem;
-margin-bottom: 1rem;
-font-family: monospace;
-word-break: break-all;
-}
-footer {
-text-align: center;
-padding: 2rem 1rem;
-background: #2b2d42;
-color: #adb5bd;
-margin-top: 3rem;
-font-size: 0.9rem;
-}
-footer a {
-color: var(--secondary);
-text-decoration: none;
-}
+Code
+[data-theme="dark"] {
+        --primary: #fb7185;
+        --primary-hover: #f43f5e;
+        --primary-soft: rgba(251, 113, 133, 0.14);
+        --accent: #fbbf24;
+        --bg-body: #090d16;
+        --bg-surface: #111827;
+        --bg-elevated: #1e293b;
+        --text-main: #f8fafc;
+        --text-muted: #94a3b8;
+        --border: #1f2937;
+        --shadow: 0 4px 24px -2px rgba(0, 0, 0, 0.45);
+    }
+
+    * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+        -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+        font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        background-color: var(--bg-body);
+        color: var(--text-main);
+        line-height: 1.6;
+        overflow-x: hidden;
+        transition: background-color 0.25s, color 0.25s;
+    }
+
+    .app-shell {
+        display: flex;
+        min-height: 100vh;
+    }
+
+    .pc-sidebar {
+        width: var(--sidebar-w);
+        background: var(--bg-surface);
+        border-right: 1px solid var(--border);
+        position: fixed;
+        top: 0;
+        left: 0;
+        bottom: 0;
+        display: flex;
+        flex-direction: column;
+        z-index: 200;
+        padding: 1.25rem;
+    }
+
+    .brand-box {
+        display: flex;
+        align-items: center;
+        gap: 0.75rem;
+        padding-bottom: 1.25rem;
+        border-bottom: 1px solid var(--border);
+        margin-bottom: 1.25rem;
+    }
+
+    .brand-logo {
+        width: 42px;
+        height: 42px;
+        border-radius: 12px;
+        background: linear-gradient(135deg, #e11d48, #f97316);
+        color: #fff;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 1.35rem;
+        font-weight: 800;
+        box-shadow: 0 4px 12px rgba(225, 29, 72, 0.35);
+    }
+
+    .brand-title {
+        font-weight: 800;
+        font-size: 1.15rem;
+        letter-spacing: -0.3px;
+    }
+
+    .brand-sub {
+        font-size: 0.75rem;
+        color: var(--text-muted);
+        display: block;
+    }
+
+    .nav-section-label {
+        font-size: 0.72rem;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: var(--text-muted);
+        font-weight: 700;
+        margin: 0.75rem 0 0.5rem 0.5rem;
+    }
+
+    .side-nav-list {
+        display: flex;
+        flex-direction: column;
+        gap: 0.3rem;
+        flex: 1;
+        overflow-y: auto;
+    }
+
+    .side-btn {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        width: 100%;
+        padding: 0.7rem 0.85rem;
+        border: none;
+        background: transparent;
+        color: var(--text-main);
+        font-size: 0.92rem;
+        font-weight: 600;
+        border-radius: var(--radius-sm);
+        cursor: pointer;
+        transition: all 0.18s;
+        text-align: left;
+    }
+
+    .side-btn:hover {
+        background: var(--bg-elevated);
+    }
+
+    .side-btn.active {
+        background: var(--primary-soft);
+        color: var(--primary);
+    }
+
+    .side-badge {
+        font-size: 0.72rem;
+        padding: 0.15rem 0.5rem;
+        border-radius: 99px;
+        background: var(--bg-elevated);
+        color: var(--text-muted);
+        font-weight: 700;
+    }
+
+    .side-btn.active .side-badge {
+        background: var(--primary);
+        color: #fff;
+    }
+
+    .sidebar-footer {
+        border-top: 1px solid var(--border);
+        padding-top: 1rem;
+        font-size: 0.78rem;
+        color: var(--text-muted);
+    }
+
+    .main-workspace {
+        flex: 1;
+        margin-left: var(--sidebar-w);
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+    }
+
+    .top-header {
+        height: var(--header-h);
+        background: var(--bg-surface);
+        border-bottom: 1px solid var(--border);
+        position: sticky;
+        top: 0;
+        z-index: 150;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0 1.75rem;
+        gap: 1rem;
+    }
+
+    .device-indicator {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.45rem;
+        font-size: 0.8rem;
+        font-weight: 700;
+        padding: 0.35rem 0.75rem;
+        border-radius: 99px;
+        background: var(--bg-elevated);
+        color: var(--text-main);
+        border: 1px solid var(--border);
+    }
+
+    .pulse-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: #10b981;
+        box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.2);
+    }
+
+    .header-actions {
+        display: flex;
+        align-items: center;
+        gap: 0.65rem;
+    }
+
+    .icon-btn {
+        background: var(--bg-elevated);
+        border: 1px solid var(--border);
+        color: var(--text-main);
+        padding: 0.48rem 0.85rem;
+        border-radius: var(--radius-sm);
+        font-size: 0.85rem;
+        font-weight: 600;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        gap: 0.4rem;
+        transition: all 0.2s;
+    }
+
+    .icon-btn:hover {
+        border-color: var(--primary);
+        color: var(--primary);
+    }
+
+    .mobile-level-strip {
+        display: none;
+        overflow-x: auto;
+        white-space: nowrap;
+        background: var(--bg-surface);
+        border-bottom: 1px solid var(--border);
+        padding: 0.55rem 0.85rem;
+        gap: 0.45rem;
+        position: sticky;
+        top: var(--header-h);
+        z-index: 140;
+        scrollbar-width: none;
+    }
+
+    .mobile-level-strip::-webkit-scrollbar {
+        display: none;
+    }
+
+    .lvl-chip {
+        padding: 0.4rem 0.9rem;
+        border-radius: 99px;
+        border: 1px solid var(--border);
+        background: var(--bg-elevated);
+        color: var(--text-main);
+        font-size: 0.82rem;
+        font-weight: 700;
+        cursor: pointer;
+        flex-shrink: 0;
+    }
+
+    .lvl-chip.active {
+        background: var(--primary);
+        color: #fff;
+        border-color: var(--primary);
+    }
+
+    .content-container {
+        max-width: 1280px;
+        width: 100%;
+        margin: 0 auto;
+        padding: 1.75rem;
+    }
+
+    .hero-banner {
+        background: linear-gradient(135deg, #be123c 0%, #e11d48 55%, #f97316 100%);
+        color: #fff;
+        border-radius: var(--radius-lg);
+        padding: 2rem;
+        margin-bottom: 1.75rem;
+        box-shadow: var(--shadow);
+        position: relative;
+        overflow: hidden;
+    }
+
+    .hero-banner h1 {
+        font-size: 1.85rem;
+        font-weight: 800;
+        margin-bottom: 0.5rem;
+        letter-spacing: -0.02em;
+    }
+
+    .hero-banner p {
+        max-width: 680px;
+        opacity: 0.92;
+        font-size: 0.98rem;
+        margin-bottom: 1.15rem;
+    }
+
+    .repo-pills {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.55rem;
+    }
+
+    .repo-pill {
+        background: rgba(0, 0, 0, 0.25);
+        color: #fff;
+        text-decoration: none;
+        font-size: 0.78rem;
+        font-weight: 600;
+        padding: 0.35rem 0.75rem;
+        border-radius: 99px;
+        border: 1px solid rgba(255, 255, 255, 0.25);
+        transition: background 0.2s;
+    }
+
+    .repo-pill:hover {
+        background: rgba(255, 255, 255, 0.22);
+    }
+
+    .grid-cards {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+        gap: 1.25rem;
+        margin-bottom: 1.75rem;
+    }
+
+    .surface-card {
+        background: var(--bg-surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-lg);
+        padding: 1.5rem;
+        box-shadow: var(--shadow);
+    }
+
+    .surface-card h2 {
+        font-size: 1.2rem;
+        font-weight: 800;
+        margin-bottom: 0.9rem;
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        color: var(--text-main);
+    }
+
+    .fact-badge {
+        display: inline-block;
+        background: var(--primary-soft);
+        color: var(--primary);
+        font-size: 0.72rem;
+        font-weight: 800;
+        padding: 0.2rem 0.55rem;
+        border-radius: 6px;
+        text-transform: uppercase;
+        margin-bottom: 0.5rem;
+    }
+
+    .fact-list {
+        list-style: none;
+        display: flex;
+        flex-direction: column;
+        gap: 0.75rem;
+    }
+
+    .fact-list li {
+        font-size: 0.9rem;
+        padding-left: 1.1rem;
+        position: relative;
+    }
+
+    .fact-list li::before {
+        content: "•";
+        color: var(--primary);
+        font-weight: 900;
+        position: absolute;
+        left: 0;
+    }
+
+    .table-responsive {
+        width: 100%;
+        overflow-x: auto;
+    }
+
+    table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 0.88rem;
+    }
+
+    th, td {
+        padding: 0.8rem 0.9rem;
+        text-align: left;
+        border-bottom: 1px solid var(--border);
+    }
+
+    th {
+        background: var(--bg-elevated);
+        color: var(--text-main);
+        font-weight: 700;
+        white-space: nowrap;
+    }
+
+    .toolbar-box {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        align-items: center;
+        gap: 0.85rem;
+        background: var(--bg-elevated);
+        padding: 0.9rem 1.1rem;
+        border-radius: var(--radius-md);
+        margin-bottom: 1.35rem;
+    }
+
+    .segmented-tabs {
+        display: flex;
+        background: var(--bg-surface);
+        padding: 0.25rem;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border);
+        gap: 0.25rem;
+    }
+
+    .seg-btn {
+        border: none;
+        background: transparent;
+        color: var(--text-muted);
+        padding: 0.45rem 0.95rem;
+        border-radius: 6px;
+        font-size: 0.86rem;
+        font-weight: 700;
+        cursor: pointer;
+        transition: all 0.18s;
+    }
+
+    .seg-btn.active {
+        background: var(--primary);
+        color: #fff;
+    }
+
+    .filter-controls {
+        display: flex;
+        gap: 0.5rem;
+        flex: 1;
+        max-width: 460px;
+    }
+
+    .input-modern, .select-modern {
+        padding: 0.55rem 0.85rem;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border);
+        background: var(--bg-surface);
+        color: var(--text-main);
+        font-size: 0.88rem;
+        outline: none;
+    }
+
+    .input-modern {
+        flex: 1;
+    }
+
+    .input-modern:focus, .select-modern:focus {
+        border-color: var(--primary);
+    }
+
+    .vocab-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+        gap: 0.95rem;
+    }
+
+    .vocab-card {
+        background: var(--bg-surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-md);
+        padding: 1.05rem;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        transition: transform 0.16s, border-color 0.16s, box-shadow 0.16s;
+        cursor: pointer;
+    }
+
+    .vocab-card:hover {
+        transform: translateY(-2px);
+        border-color: var(--primary);
+        box-shadow: var(--shadow);
+    }
+
+    .vocab-card-head {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        gap: 0.4rem;
+        margin-bottom: 0.3rem;
+    }
+
+    .hanzi-lg {
+        font-size: 1.65rem;
+        font-weight: 800;
+        color: var(--text-main);
+        line-height: 1.2;
+    }
+
+    .card-actions {
+        display: flex;
+        gap: 0.3rem;
+    }
+
+    .mini-btn {
+        border: 1px solid var(--border);
+        background: var(--bg-elevated);
+        color: var(--text-main);
+        width: 28px;
+        height: 28px;
+        border-radius: 6px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 0.8rem;
+        cursor: pointer;
+    }
+
+    .mini-btn:hover {
+        background: var(--primary);
+        color: #fff;
+        border-color: var(--primary);
+    }
+
+    .pinyin-text {
+        color: var(--primary);
+        font-weight: 700;
+        font-size: 0.92rem;
+        margin-bottom: 0.35rem;
+    }
+
+    .meaning-text {
+        font-size: 0.84rem;
+        color: var(--text-muted);
+        display: -webkit-box;
+        -webkit-line-clamp: 3;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+    }
+
+    .pos-badge {
+        font-size: 0.7rem;
+        background: var(--bg-elevated);
+        color: var(--text-muted);
+        padding: 0.1rem 0.45rem;
+        border-radius: 4px;
+        font-family: monospace;
+        display: inline-block;
+        margin-top: 0.55rem;
+    }
+
+    .grammar-stack {
+        display: flex;
+        flex-direction: column;
+        gap: 0.9rem;
+    }
+
+    .grammar-card {
+        background: var(--bg-surface);
+        border: 1px solid var(--border);
+        border-left: 4px solid var(--primary);
+        border-radius: var(--radius-md);
+        padding: 1.15rem 1.35rem;
+    }
+
+    .grammar-top {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 0.75rem;
+        flex-wrap: wrap;
+        margin-bottom: 0.5rem;
+    }
+
+    .grammar-formula {
+        font-family: monospace;
+        background: var(--primary-soft);
+        color: var(--primary);
+        padding: 0.25rem 0.6rem;
+        border-radius: 6px;
+        font-size: 0.86rem;
+        font-weight: 700;
+        display: inline-block;
+        margin-bottom: 0.65rem;
+    }
+
+    .example-box {
+        background: var(--bg-elevated);
+        padding: 0.75rem 0.95rem;
+        border-radius: var(--radius-sm);
+        margin-top: 0.45rem;
+    }
+
+    .stroke-studio {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        text-align: center;
+        padding: 1rem 0.5rem;
+    }
+
+    #hanzi-canvas-wrap {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.85rem;
+        justify-content: center;
+        margin: 1.2rem 0;
+    }
+
+    .hanzi-grid-box {
+        background: #ffffff;
+        border: 2px solid var(--border);
+        border-radius: var(--radius-md);
+        box-shadow: var(--shadow);
+    }
+
+    .pagination-bar {
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        gap: 0.85rem;
+        margin-top: 1.5rem;
+        padding-top: 1rem;
+        border-top: 1px solid var(--border);
+    }
+
+    .mobile-bottom-nav {
+        display: none;
+        position: fixed;
+        bottom: 0;
+        left: 0;
+        right: 0;
+        height: var(--bottom-nav-h);
+        background: var(--bg-surface);
+        border-top: 1px solid var(--border);
+        z-index: 250;
+        justify-content: space-around;
+        align-items: center;
+        padding: 0 0.5rem;
+    }
+
+    .mob-nav-item {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        background: none;
+        border: none;
+        color: var(--text-muted);
+        font-size: 0.72rem;
+        font-weight: 700;
+        gap: 0.2rem;
+        cursor: pointer;
+        flex: 1;
+        padding: 0.4rem 0;
+    }
+
+    .mob-nav-item.active {
+        color: var(--primary);
+    }
+
+    .mob-nav-icon {
+        font-size: 1.2rem;
+    }
+
+    .tone-calc-box {
+        background: var(--bg-elevated);
+        padding: 1rem;
+        border-radius: var(--radius-md);
+        margin-top: 0.75rem;
+    }
+
+    body.is-mobile .pc-sidebar {
+        display: none;
+    }
+
+    body.is-mobile .main-workspace {
+        margin-left: 0;
+        padding-bottom: calc(var(--bottom-nav-h) + 1rem);
+    }
+
+    body.is-mobile .mobile-level-strip {
+        display: flex;
+    }
+
+    body.is-mobile .mobile-bottom-nav {
+        display: flex;
+    }
+
+    body.is-mobile .content-container {
+        padding: 1rem;
+    }
+
+    body.is-mobile .hero-banner {
+        padding: 1.35rem;
+    }
+
+    body.is-mobile .hero-banner h1 {
+        font-size: 1.4rem;
+    }
+
+    body.is-mobile .vocab-grid {
+        grid-template-columns: repeat(auto-fill, minmax(155px, 1fr));
+        gap: 0.65rem;
+    }
+
+    body.is-mobile .toolbar-box {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    body.is-mobile .filter-controls {
+        max-width: 100%;
+    }
+
+    @media (max-width: 900px) {
+        .pc-sidebar { display: none; }
+        .main-workspace { margin-left: 0; padding-bottom: calc(var(--bottom-nav-h) + 1rem); }
+        .mobile-level-strip { display: flex; }
+        .mobile-bottom-nav { display: flex; }
+        .content-container { padding: 1rem; }
+    }
 </style>
-<script src="https://cdn.jsdelivr.net/npm/hanzi-writer@3.5/dist/hanzi-writer.min.js"></script>
 </head>
 <body>
+<div class="app-shell">
+<aside class="pc-sidebar">
+<div class="brand-box">
+<div class="brand-logo">汉</div>
+<div>
+<div class="brand-title">HSK Pro Hub</div>
+<span class="brand-sub">GitHub Live Data Engine</span>
+</div>
+</div>
 Code
-<header>
-    <h1>汉语水平考试 (HSK 1–6) Live Data Explorer</h1>
-    <p>Dynamically streaming complete HSK Vocabulary, Grammar Wiki Syllabi, and Stroke Animations directly from Open-Source GitHub Repositories.</p>
-    <div class="repo-badges">
-        <a class="badge" href="https://github.com/drkameleon/complete-hsk-vocabulary" target="_blank" rel="noopener">📦 Vocab: drkameleon/complete-hsk-vocabulary</a>
-        <a class="badge" href="https://github.com/krmanik/Chinese-Grammar" target="_blank" rel="noopener">📘 Grammar: krmanik/Chinese-Grammar</a>
-        <a class="badge" href="https://github.com/chanind/hanzi-writer-data" target="_blank" rel="noopener">✍️ Strokes: chanind/hanzi-writer-data</a>
+<div class="nav-section-label">Core Guides</div>
+    <div class="side-nav-list">
+        <button class="side-btn active" id="side-overview" onclick="navigateApp('overview')">
+            <span>📊 Overview & Matrix</span>
+        </button>
+        <button class="side-btn" id="side-facts" onclick="navigateApp('facts')">
+            <span>💡 Need-to-Know Facts</span>
+            <span class="side-badge">Essential</span>
+        </button>
+
+        <div class="nav-section-label">HSK Levels (1–6)</div>
+        <button class="side-btn" id="side-lvl-1" onclick="navigateApp(1)">
+            <span>HSK Level 1</span>
+            <span class="side-badge">A1</span>
+        </button>
+        <button class="side-btn" id="side-lvl-2" onclick="navigateApp(2)">
+            <span>HSK Level 2</span>
+            <span class="side-badge">A2</span>
+        </button>
+        <button class="side-btn" id="side-lvl-3" onclick="navigateApp(3)">
+            <span>HSK Level 3</span>
+            <span class="side-badge">B1</span>
+        </button>
+        <button class="side-btn" id="side-lvl-4" onclick="navigateApp(4)">
+            <span>HSK Level 4</span>
+            <span class="side-badge">B2</span>
+        </button>
+        <button class="side-btn" id="side-lvl-5" onclick="navigateApp(5)">
+            <span>HSK Level 5</span>
+            <span class="side-badge">C1</span>
+        </button>
+        <button class="side-btn" id="side-lvl-6" onclick="navigateApp(6)">
+            <span>HSK Level 6</span>
+            <span class="side-badge">C2</span>
+        </button>
     </div>
-</header>
 
-<nav id="main-nav">
-    <button class="active" onclick="switchMainView('overview', this)">Overview & Sources</button>
-    <button onclick="switchMainView(1, this)">HSK 1</button>
-    <button onclick="switchMainView(2, this)">HSK 2</button>
-    <button onclick="switchMainView(3, this)">HSK 3</button>
-    <button onclick="switchMainView(4, this)">HSK 4</button>
-    <button onclick="switchMainView(5, this)">HSK 5</button>
-    <button onclick="switchMainView(6, this)">HSK 6</button>
-</nav>
+    <div class="sidebar-footer">
+        <div>Keyboard: Press <strong>/</strong> to search</div>
+        <div style="margin-top:0.25rem;">Audio: Web Speech API (zh-CN)</div>
+    </div>
+</aside>
 
-<main>
-    <section id="overview-section">
-        <div class="card">
-            <h2>Live GitHub Data Architecture</h2>
-            <p>Instead of hardcoding thousands of words and grammar rules into static HTML, this web application fetches live datasets on demand via <code>raw.githubusercontent.com</code> and <code>jsDelivr CDN</code>.</p>
-            <table>
-                <thead>
-                    <tr>
-                        <th>Feature</th>
-                        <th>GitHub Repository</th>
-                        <th>Data Format</th>
-                        <th>Coverage</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    <tr>
-                        <td><strong>Complete Vocabulary</strong></td>
-                        <td><code>drkameleon/complete-hsk-vocabulary</code></td>
-                        <td>JSON (<code>wordlists/exclusive/old/{1..6}.json</code>)</td>
-                        <td>5,000+ HSK 2.0 Words & 11,000+ HSK 3.0 Words</td>
-                    </tr>
-                    <tr>
-                        <td><strong>Grammar Syllabus</strong></td>
-                        <td><code>krmanik/Chinese-Grammar</code></td>
-                        <td>CSV (<code>CSV Files HSK1 - HSK6/hsk{1..6}.csv</code>)</td>
-                        <td>AllSet Learning Chinese Grammar Wiki (A1–C2)</td>
-                    </tr>
-                    <tr>
-                        <td><strong>Character Stroke Order</strong></td>
-                        <td><code>chanind/hanzi-writer-data</code></td>
-                        <td>JSON Vector Paths</td>
-                        <td>9,000+ Simplified & Traditional Hanzi</td>
-                    </tr>
-                </tbody>
-            </table>
+<div class="main-workspace">
+    <header class="top-header">
+        <div style="display:flex; align-items:center; gap:0.75rem;">
+            <div class="device-indicator" id="device-badge">
+                <span class="pulse-dot"></span>
+                <span id="device-text">Detecting UI...</span>
+            </div>
         </div>
-
-        <div class="card">
-            <h2>HSK Level 1 to 6 Reference Matrix</h2>
-            <table>
-                <thead>
-                    <tr>
-                        <th>Level</th>
-                        <th>HSK 2.0 Words (Cumulative)</th>
-                        <th>HSK 3.0 Words (Cumulative)</th>
-                        <th>CEFR</th>
-                        <th>Exam Structure & Time</th>
-                        <th>Core Competency</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    <tr>
-                        <td><strong>HSK 1</strong></td>
-                        <td>150 (150)</td>
-                        <td>500 (500)</td>
-                        <td>A1</td>
-                        <td>Listening (20), Reading (20) — 40m</td>
-                        <td>Understand and use simple phrases for basic daily needs.</td>
-                    </tr>
-                    <tr>
-                        <td><strong>HSK 2</strong></td>
-                        <td>150 (300)</td>
-                        <td>772 (1,272)</td>
-                        <td>A2</td>
-                        <td>Listening (35), Reading (25) — 55m</td>
-                        <td>Communicate in simple and routine tasks directly.</td>
-                    </tr>
-                    <tr>
-                        <td><strong>HSK 3</strong></td>
-                        <td>300 (600)</td>
-                        <td>973 (2,245)</td>
-                        <td>B1</td>
-                        <td>Listening (40), Reading (30), Writing (10) — 90m</td>
-                        <td>Conduct basic communication in daily life, study, and work (No Pinyin).</td>
-                    </tr>
-                    <tr>
-                        <td><strong>HSK 4</strong></td>
-                        <td>600 (1,200)</td>
-                        <td>1,000 (3,245)</td>
-                        <td>B2</td>
-                        <td>Listening (45), Reading (40), Writing (15) — 105m</td>
-                        <td>Converse on a wide range of topics fluently with native speakers.</td>
-                    </tr>
-                    <tr>
-                        <td><strong>HSK 5</strong></td>
-                        <td>1,300 (2,500)</td>
-                        <td>1,071 (4,316)</td>
-                        <td>C1</td>
-                        <td>Listening (45), Reading (45), Writing (10) — 125m</td>
-                        <td>Read newspapers, enjoy Chinese films, and deliver full speeches.</td>
-                    </tr>
-                    <tr>
-                        <td><strong>HSK 6</strong></td>
-                        <td>2,500 (5,000)</td>
-                        <td>1,140 (5,456)</td>
-                        <td>C2</td>
-                        <td>Listening (50), Reading (50), Summary Essay (1) — 140m</td>
-                        <td>Comprehend written/spoken info effortlessly and express ideas nuancedly.</td>
-                    </tr>
-                </tbody>
-            </table>
+        <div class="header-actions">
+            <button class="icon-btn" onclick="toggleLayoutMode()" title="Switch between PC and Mobile UI">
+                <span>🔄 Switch PC/Mobile View</span>
+            </button>
+            <button class="icon-btn" onclick="toggleTheme()" id="theme-btn">
+                <span>🌙 Dark</span>
+            </button>
         </div>
-    </section>
+    </header>
 
-    <section id="level-section" style="display: none;">
-        <div class="card">
-            <div class="level-header">
-                <div>
-                    <h2 id="level-title">HSK Level 1</h2>
-                    <p id="level-desc"></p>
-                </div>
-                <div class="stats-bar">
-                    <span class="stat-pill" id="stat-vocab">Loaded Words: ...</span>
-                    <span class="stat-pill" id="stat-grammar">Grammar Points: ...</span>
+    <div class="mobile-level-strip" id="mobile-strip">
+        <button class="lvl-chip active" data-target="overview" onclick="navigateApp('overview')">Overview</button>
+        <button class="lvl-chip" data-target="facts" onclick="navigateApp('facts')">💡 Facts</button>
+        <button class="lvl-chip" data-target="1" onclick="navigateApp(1)">HSK 1</button>
+        <button class="lvl-chip" data-target="2" onclick="navigateApp(2)">HSK 2</button>
+        <button class="lvl-chip" data-target="3" onclick="navigateApp(3)">HSK 3</button>
+        <button class="lvl-chip" data-target="4" onclick="navigateApp(4)">HSK 4</button>
+        <button class="lvl-chip" data-target="5" onclick="navigateApp(5)">HSK 5</button>
+        <button class="lvl-chip" data-target="6" onclick="navigateApp(6)">HSK 6</button>
+    </div>
+
+    <div class="content-container">
+        <section id="view-overview">
+            <div class="hero-banner">
+                <h1>Complete Mandarin Chinese & HSK 1–6 Intelligence</h1>
+                <p>Adaptive PC & Mobile interface streaming real-time vocabulary, AllSet Grammar Wiki structures, native pronunciation audio, and vector stroke animations directly from open-source GitHub repositories.</p>
+                <div class="repo-pills">
+                    <a class="repo-pill" href="https://github.com/drkameleon/complete-hsk-vocabulary" target="_blank" rel="noopener">📦 drkameleon/complete-hsk-vocabulary</a>
+                    <a class="repo-pill" href="https://github.com/krmanik/Chinese-Grammar" target="_blank" rel="noopener">📘 krmanik/Chinese-Grammar</a>
+                    <a class="repo-pill" href="https://github.com/chanind/hanzi-writer-data" target="_blank" rel="noopener">✍️ chanind/hanzi-writer-data</a>
                 </div>
             </div>
 
-            <div class="source-box" id="live-endpoint-display"></div>
-
-            <div class="controls-bar">
-                <div class="sub-tabs">
-                    <button class="sub-tab-btn active" id="btn-tab-vocab" onclick="switchSubTab('vocab')">Vocabulary List</button>
-                    <button class="sub-tab-btn" id="btn-tab-grammar" onclick="switchSubTab('grammar')">Grammar Points</button>
-                    <button class="sub-tab-btn" id="btn-tab-strokes" onclick="switchSubTab('strokes')">Stroke Animator & Quiz</button>
+            <div class="grid-cards">
+                <div class="surface-card">
+                    <span class="fact-badge">Quick Start</span>
+                    <h2>🔊 Native Audio & Stroke Lab</h2>
+                    <p style="font-size:0.9rem; color:var(--text-muted); margin-bottom:0.85rem;">
+                        Every vocabulary card in HSK 1–6 features instant Mandarin Text-to-Speech (🔊) and one-click vector stroke order animation (✍️).
+                    </p>
+                    <button class="icon-btn" style="background:var(--primary); color:#fff; border:none;" onclick="navigateApp(1)">
+                        Launch HSK 1 Explorer →
+                    </button>
                 </div>
-                <div class="search-wrapper" id="search-container">
-                    <select class="version-select" id="hsk-version-select" onchange="reloadVocabVersion()">
-                        <option value="old">HSK 2.0 Syllabus</option>
-                        <option value="new">HSK 3.0 Syllabus</option>
+
+                <div class="surface-card">
+                    <span class="fact-badge">Crucial Update</span>
+                    <h2>⚡ HSK 2.0 vs HSK 3.0 (3.1)</h2>
+                    <p style="font-size:0.9rem; color:var(--text-muted); margin-bottom:0.85rem;">
+                        Toggle seamlessly between the classic 6-level <strong>HSK 2.0 (5,000 words)</strong> and the expanded 9-band <strong>HSK 3.0 syllabus (11,000+ words)</strong> inside any level tab.
+                    </p>
+                    <button class="icon-btn" onclick="navigateApp('facts')">
+                        Read Full Need-to-Know Facts →
+                    </button>
+                </div>
+            </div>
+
+            <div class="surface-card">
+                <h2>📋 Complete HSK 1–6 Master Specification Matrix</h2>
+                <div class="table-responsive">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Level</th>
+                                <th>HSK 2.0 Words</th>
+                                <th>HSK 3.0 Words</th>
+                                <th>Study Hours</th>
+                                <th>Pinyin in Exam?</th>
+                                <th>Pass Score</th>
+                                <th>Real-World Milestone</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td><strong>HSK 1</strong></td>
+                                <td>150</td>
+                                <td>500</td>
+                                <td>~30–50 hrs</td>
+                                <td>Yes (Full)</td>
+                                <td>120 / 200</td>
+                                <td>Order food, greetings, numbers, basic survival phrases.</td>
+                            </tr>
+                            <tr>
+                                <td><strong>HSK 2</strong></td>
+                                <td>300</td>
+                                <td>1,272</td>
+                                <td>~60–100 hrs</td>
+                                <td>Yes (Full)</td>
+                                <td>120 / 200</td>
+                                <td>Routine daily conversations, shopping, weather, hobbies.</td>
+                            </tr>
+                            <tr>
+                                <td><strong>HSK 3</strong></td>
+                                <td>600</td>
+                                <td>2,245</td>
+                                <td>~150–200 hrs</td>
+                                <td><strong>No Pinyin!</strong></td>
+                                <td>180 / 300</td>
+                                <td>Independent travel in China; requires HSKK Elementary speaking.</td>
+                            </tr>
+                            <tr>
+                                <td><strong>HSK 4</strong></td>
+                                <td>1,200</td>
+                                <td>3,245</td>
+                                <td>~350–450 hrs</td>
+                                <td>No</td>
+                                <td>180 / 300</td>
+                                <td>Standard admission requirement for Chinese Bachelor's programs.</td>
+                            </tr>
+                            <tr>
+                                <td><strong>HSK 5</strong></td>
+                                <td>2,500</td>
+                                <td>4,316</td>
+                                <td>~700–900 hrs</td>
+                                <td>No</td>
+                                <td>180 / 300</td>
+                                <td>Read Chinese news, watch dramas, Master's degree requirement.</td>
+                            </tr>
+                            <tr>
+                                <td><strong>HSK 6</strong></td>
+                                <td>5,000+</td>
+                                <td>5,456+</td>
+                                <td>~1,300+ hrs</td>
+                                <td>No</td>
+                                <td>180 / 300</td>
+                                <td>Near-native professional comprehension & academic fluency.</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+
+        <section id="view-facts" style="display:none;">
+            <div class="hero-banner" style="background: linear-gradient(135deg, #1e293b 0%, #0f172a 100%);">
+                <h1>💡 Need-to-Know Facts & Essential Mandarin Mechanics</h1>
+                <p>Crucial linguistic rules, exam traps, tone sandhi laws, and certification insights every Chinese learner must master.</p>
+            </div>
+
+            <div class="grid-cards">
+                <div class="surface-card">
+                    <span class="fact-badge">Pronunciation Law</span>
+                    <h2>1. Tone Sandhi Rules (变调 Biàndiào)</h2>
+                    <ul class="fact-list">
+                        <li><strong>3rd + 3rd Tone Rule:</strong> When two 3rd tones meet, the first becomes a 2nd tone. Example: 你好 (nǐ + hǎo → <strong>ní hǎo</strong>).</li>
+                        <li><strong>“不” (bù) Tone Change:</strong> 不 is 4th tone, but changes to 2nd tone (<strong>bú</strong>) before another 4th tone. Example: 不是 (bù + shì → <strong>bú shì</strong>).</li>
+                        <li><strong>“一” (yī) Tone Change:</strong>
+                            <br>• Standalone / counting: 1st tone (<strong>yī</strong>)
+                            <br>• Before 4th tone: changes to 2nd tone (一个 → <strong>yí gè</strong>)
+                            <br>• Before 1st, 2nd, or 3rd tone: changes to 4th tone (一天 → <strong>yì tiān</strong>, 一起 → <strong>yì qǐ</strong>).
+                        </li>
+                    </ul>
+                    <div class="tone-calc-box">
+                        <strong style="font-size:0.82rem;">Interactive Tone Sandhi Tester:</strong>
+                        <div style="display:flex; gap:0.4rem; margin-top:0.4rem; flex-wrap:wrap;">
+                            <button class="icon-btn" onclick="speakChinese('你好')">🔊 你好 (ní hǎo)</button>
+                            <button class="icon-btn" onclick="speakChinese('不是')">🔊 不是 (bú shì)</button>
+                            <button class="icon-btn" onclick="speakChinese('一个')">🔊 一个 (yí gè)</button>
+                            <button class="icon-btn" onclick="speakChinese('一天')">🔊 一天 (yì tiān)</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="surface-card">
+                    <span class="fact-badge">Exam Policy</span>
+                    <h2>2. Mandatory HSKK Speaking Pairing</h2>
+                    <ul class="fact-list">
+                        <li><strong>HSK 3 + HSKK Elementary:</strong> Registering for HSK 3 automatically requires taking the HSKK Beginner oral test.</li>
+                        <li><strong>HSK 4 + HSKK Intermediate:</strong> HSK 4 is paired with the HSKK Intermediate speaking exam.</li>
+                        <li><strong>HSK 5 & 6 + HSKK Advanced:</strong> Advanced written levels are paired with HSKK Advanced speaking.</li>
+                        <li><strong>Score Validity:</strong> Official HSK scores are valid for <strong>2 years</strong> from the test date for university admission and scholarship applications.</li>
+                    </ul>
+                </div>
+
+                <div class="surface-card">
+                    <span class="fact-badge">Test Strategy</span>
+                    <h2>3. Paper-Based vs Computer-Based (机考)</h2>
+                    <ul class="fact-list">
+                        <li><strong>No Handwriting Panic in HSK 3–6:</strong> On the Computer-Based test (Internet-based test), you type characters using <strong>Pinyin input</strong> instead of writing characters from memory by hand!</li>
+                        <li><strong>Massive Advantage:</strong> You only need to recognize the correct character from the Pinyin candidate list, saving 15–20 minutes on the HSK 5 & 6 essay sections.</li>
+                        <li><strong>Individual Headphones:</strong> Computer tests provide personal headphones for the listening section rather than room speakers.</li>
+                    </ul>
+                </div>
+
+                <div class="surface-card">
+                    <span class="fact-badge">Grammar Trap</span>
+                    <h2>4. The Three “De” Particles (的 / 得 / 地)</h2>
+                    <ul class="fact-list">
+                        <li><strong>白勺 的 (de) — Noun Modifier:</strong> Connects adjectives or possessors to nouns. <br><em>我的书 (My book) | 漂亮的花 (Pretty flower)</em></li>
+                        <li><strong>双人 得 (de) — Verb Complement:</strong> Follows a verb to describe how well an action is done. <br><em>跑得很快 (Runs very fast) | 说得好 (Speaks well)</em></li>
+                        <li><strong>土也 地 (de) — Adverbial Marker:</strong> Turns an adjective into an adverb (-ly) before a verb. <br><em>认真地学习 (Study认真ly / seriously)</em></li>
+                    </ul>
+                </div>
+
+                <div class="surface-card">
+                    <span class="fact-badge">Character Science</span>
+                    <h2>5. Pareto Principle of Hanzi & Radicals</h2>
+                    <ul class="fact-list">
+                        <li><strong>80% Phono-Semantic Compounds (形声字):</strong> Over 80% of Chinese characters consist of a <strong>Radical</strong> (meaning clue) + a <strong>Phonetic component</strong> (sound clue).</li>
+                        <li><strong>Top 1,000 Characters = 90% Literacy:</strong> Mastering the 1,000 most frequent characters lets you recognize ~90% of characters in everyday modern Chinese texts.</li>
+                        <li><strong>Key Radicals to Know:</strong> 氵(Water), 扌(Hand/Action), 口 (Mouth/Speech), 心/忄(Heart/Emotion), 艹 (Plant/Grass), 讠(Language).</li>
+                    </ul>
+                </div>
+
+                <div class="surface-card">
+                    <span class="fact-badge">Grammar Trap</span>
+                    <h2>6. 二 (èr) vs 两 (liǎng) for the Number 2</h2>
+                    <ul class="fact-list">
+                        <li><strong>Use 二 (èr):</strong> When counting (一, 二, 三), in phone numbers, decimals, fractions, or ordinal numbers (第二 - second).</li>
+                        <li><strong>Use 两 (liǎng):</strong> Whenever followed by a <strong>measure word</strong> or quantity! <br><em>两个人 (Two people) | 两本书 (Two books) | 两点 (2 o'clock)</em>.</li>
+                    </ul>
+                </div>
+            </div>
+        </section>
+
+        <section id="view-level" style="display:none;">
+            <div class="surface-card" style="margin-bottom:1.25rem;">
+                <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:1rem;">
+                    <div>
+                        <span class="fact-badge" id="lvl-cefr-badge">CEFR A1</span>
+                        <h2 id="lvl-heading" style="font-size:1.5rem; margin-bottom:0.25rem;">HSK Level 1</h2>
+                        <p id="lvl-subtitle" style="color:var(--text-muted); font-size:0.92rem;"></p>
+                    </div>
+                    <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
+                        <span class="device-indicator" id="stat-vocab-pill">Words: ...</span>
+                        <span class="device-indicator" id="stat-grammar-pill">Grammar: ...</span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="toolbar-box">
+                <div class="segmented-tabs">
+                    <button class="seg-btn active" id="tab-btn-vocab" onclick="setLevelSubTab('vocab')">📦 Vocabulary</button>
+                    <button class="seg-btn" id="tab-btn-grammar" onclick="setLevelSubTab('grammar')">📘 Grammar Wiki</button>
+                    <button class="seg-btn" id="tab-btn-strokes" onclick="setLevelSubTab('strokes')">✍️ Stroke Studio</button>
+                </div>
+
+                <div class="filter-controls" id="filter-bar">
+                    <select class="select-modern" id="syllabus-select" onchange="changeSyllabusVersion()">
+                        <option value="old">HSK 2.0 (Classic)</option>
+                        <option value="new">HSK 3.0 (New)</option>
                     </select>
-                    <input type="text" id="search-input" class="search-input" placeholder="Filter by Hanzi, Pinyin, or English..." oninput="handleSearch()">
+                    <input type="text" id="global-search" class="input-modern" placeholder="Search Hanzi, Pinyin, English (Press '/')..." oninput="filterCurrentLevel()">
                 </div>
             </div>
 
-            <div id="loading-indicator" class="loader" style="display: none;">
-                <div class="spinner"></div>
-                <div id="loading-text">Fetching live data from GitHub...</div>
+            <div id="loader-box" style="display:none; text-align:center; padding:3rem;">
+                <div style="font-weight:700; color:var(--primary);">⏳ Streaming live dataset from GitHub CDN...</div>
             </div>
 
-            <div id="subview-vocab">
-                <div id="vocab-grid" class="vocab-grid"></div>
-                <div class="pagination" id="vocab-pagination">
-                    <button class="sub-tab-btn" id="prev-page-btn" onclick="changeVocabPage(-1)">Previous</button>
-                    <span id="page-indicator">Page 1</span>
-                    <button class="sub-tab-btn" id="next-page-btn" onclick="changeVocabPage(1)">Next</button>
+            <div id="subpanel-vocab">
+                <div id="vocab-container" class="vocab-grid"></div>
+                <div class="pagination-bar" id="pager-bar">
+                    <button class="icon-btn" id="btn-prev" onclick="turnPage(-1)">← Prev</button>
+                    <span id="pager-info" style="font-size:0.88rem; font-weight:700;">Page 1</span>
+                    <button class="icon-btn" id="btn-next" onclick="turnPage(1)">Next →</button>
                 </div>
             </div>
 
-            <div id="subview-grammar" style="display: none;">
-                <div id="grammar-list" class="grammar-list"></div>
+            <div id="subpanel-grammar" style="display:none;">
+                <div id="grammar-container" class="grammar-stack"></div>
             </div>
 
-            <div id="subview-strokes" style="display: none;">
-                <div class="stroke-container">
-                    <h3>Interactive Hanzi Stroke Order & Practice</h3>
-                    <p style="margin-bottom: 1rem; color: #6c757d;">Click any word in the Vocabulary tab or enter Chinese characters below to load vector stroke data from <code>chanind/hanzi-writer-data</code>.</p>
-                    <div class="stroke-controls">
-                        <input type="text" id="stroke-char-input" class="stroke-input" value="你好" maxlength="5">
-                        <button class="btn-action" onclick="renderCharacterStrokes()">Load Characters</button>
-                        <button class="btn-action" style="background:#2b2d42;" onclick="animateAllStrokes()">Animate All</button>
-                        <button class="btn-action" style="background:#d97706;" onclick="quizAllStrokes()">Interactive Stroke Quiz</button>
+            <div id="subpanel-strokes" style="display:none;">
+                <div class="surface-card stroke-studio">
+                    <h2>Interactive Hanzi Stroke Animator & Touch Quiz</h2>
+                    <p style="color:var(--text-muted); font-size:0.9rem; max-width:560px; margin-bottom:1rem;">
+                        Vector data powered by <code>chanind/hanzi-writer-data</code>. Click any vocabulary card or type up to 5 Chinese characters below. On mobile, trace strokes directly with your finger!
+                    </p>
+                    <div style="display:flex; gap:0.5rem; flex-wrap:wrap; justify-content:center;">
+                        <input type="text" id="stroke-input" class="input-modern" value="你好" maxlength="5" style="width:130px; text-align:center; font-size:1.25rem; font-weight:800;">
+                        <button class="icon-btn" style="background:var(--primary); color:#fff; border:none;" onclick="buildStrokeWriters()">Load Hanzi</button>
+                        <button class="icon-btn" onclick="animateWriters()">▶ Animate</button>
+                        <button class="icon-btn" onclick="startStrokeQuiz()">✍️ Practice Quiz</button>
+                        <button class="icon-btn" onclick="speakChinese(document.getElementById('stroke-input').value)">🔊 Pronounce</button>
                     </div>
-                    <div id="hanzi-target"></div>
-                    <p id="quiz-status" style="margin-top:0.75rem; font-weight:600; color:var(--primary);"></p>
+                    <div id="hanzi-canvas-wrap"></div>
+                    <div id="stroke-feedback" style="font-weight:700; color:var(--primary); min-height:1.5rem;"></div>
                 </div>
             </div>
-        </div>
-    </section>
-</main>
-
-<footer>
-    <p>Live HSK 1–6 Portal | Data dynamically embedded from <a href="https://github.com/drkameleon/complete-hsk-vocabulary" target="_blank">drkameleon</a>, <a href="https://github.com/krmanik/Chinese-Grammar" target="_blank">krmanik</a> & <a href="https://github.com/chanind/hanzi-writer" target="_blank">chanind</a> on GitHub.</p>
-</footer>
-
+        </section>
+    </div>
+</div>
+</div>
+<nav class="mobile-bottom-nav">
+<button class="mob-nav-item active" id="mob-nav-overview" onclick="navigateApp('overview')">
+<span class="mob-nav-icon">🏠</span>
+<span>Overview</span>
+</button>
+<button class="mob-nav-item" id="mob-nav-facts" onclick="navigateApp('facts')">
+<span class="mob-nav-icon">💡</span>
+<span>Facts</span>
+</button>
+<button class="mob-nav-item" id="mob-nav-vocab" onclick="quickMobileJump('vocab')">
+<span class="mob-nav-icon">📦</span>
+<span>Vocab</span>
+</button>
+<button class="mob-nav-item" id="mob-nav-grammar" onclick="quickMobileJump('grammar')">
+<span class="mob-nav-icon">📘</span>
+<span>Grammar</span>
+</button>
+<button class="mob-nav-item" id="mob-nav-strokes" onclick="quickMobileJump('strokes')">
+<span class="mob-nav-icon">✍️</span>
+<span>Strokes</span>
+</button>
+</nav>
 <script>
-    const LEVEL_META = {
-        1: { title: "HSK Level 1 (Beginner - CEFR A1)", desc: "Understand and use very simple Chinese words and phrases to meet basic communication needs." },
-        2: { title: "HSK Level 2 (Elementary - CEFR A2)", desc: "Communicate in simple and routine tasks requiring a direct exchange of familiar information." },
-        3: { title: "HSK Level 3 (Intermediate - CEFR B1)", desc: "Conduct basic communication in daily life, academic study, and professional work environments." },
-        4: { title: "HSK Level 4 (Upper-Intermediate - CEFR B2)", desc: "Discuss a wide range of topics in Chinese and communicate fluently with native speakers." },
-        5: { title: "HSK Level 5 (Advanced - CEFR C1)", desc: "Read Chinese newspapers and magazines, enjoy Chinese films, and deliver full-length speeches." },
-        6: { title: "HSK Level 6 (Mastery - CEFR C2)", desc: "Easily comprehend written and spoken information and express yourself effectively and nuancedly." }
-    };
+const LEVEL_INFO = {
+1: { cefr: "CEFR A1 • Beginner", title: "HSK Level 1", desc: "Master foundational survival Chinese phrases, personal introductions, numbers, and basic daily expressions." },
+2: { cefr: "CEFR A2 • Elementary", title: "HSK Level 2", desc: "Communicate in routine tasks requiring simple and direct exchanges of information on familiar topics." },
+3: { cefr: "CEFR B1 • Intermediate", title: "HSK Level 3", desc: "First level without Pinyin in the exam. Handle most communication during travel, study, and daily work." },
+4: { cefr: "CEFR B2 • Upper-Intermediate", title: "HSK Level 4", desc: "Converse fluently with native speakers across diverse topics. Standard requirement for Chinese universities." },
+5: { cefr: "CEFR C1 • Advanced", title: "HSK Level 5", desc: "Read Chinese newspapers and magazines, watch films, and write structured essays in Mandarin." },
+6: { cefr: "CEFR C2 • Mastery", title: "HSK Level 6", desc: "Comprehend complex written and spoken Chinese effortlessly and express nuanced arguments." }
+};
 
-    const state = {
-        currentLevel: 1,
-        activeSubTab: 'vocab',
-        hskVersion: 'old',
-        vocabCache: {},
-        grammarCache: {},
-        filteredVocab: [],
-        filteredGrammar: [],
-        vocabPage: 1,
-        pageSize: 48,
-        writers: []
-    };
+const appState = {
+view: 'overview',
+level: 1,
+subTab: 'vocab',
+syllabus: 'old',
+vocabCache: {},
+grammarCache: {},
+filteredVocab: [],
+filteredGrammar: [],
+page: 1,
+pageSize: 40,
+writers: [],
+manualLayoutOverride: null
+};
 
-    function getVocabUrl(level, version) {
-        return `https://raw.githubusercontent.com/drkameleon/complete-hsk-vocabulary/main/wordlists/exclusive/${version}/${level}.json`;
-    }
+function detectAndApplyDeviceMode() {
+const isTouchMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent) || window.innerWidth <= 900;
+const useMobile = appState.manualLayoutOverride !== null ? appState.manualLayoutOverride : isTouchMobile;
 
-    function getGrammarUrl(level) {
-        return `https://raw.githubusercontent.com/krmanik/Chinese-Grammar/master/CSV%20Files%20HSK1%20-%20HSK6/hsk${level}.csv`;
-    }
+document.body.classList.toggle('is-mobile', useMobile);
+document.body.classList.toggle('is-pc', !useMobile);
 
-    function switchMainView(view, btn) {
-        document.querySelectorAll('#main-nav button').forEach(b => b.classList.remove('active'));
-        btn.classList.add('active');
+const badgeText = document.getElementById('device-text');
+badgeText.textContent = useMobile ? '📱 Mobile Adaptive UX' : '🖥️ Desktop / PC Workspace';
+appState.pageSize = useMobile ? 24 : 48;
+}
 
-        if (view === 'overview') {
-            document.getElementById('overview-section').style.display = 'block';
-            document.getElementById('level-section').style.display = 'none';
-        } else {
-            document.getElementById('overview-section').style.display = 'none';
-            document.getElementById('level-section').style.display = 'block';
-            loadLevel(view);
-        }
-    }
+function toggleLayoutMode() {
+const currentlyMobile = document.body.classList.contains('is-mobile');
+appState.manualLayoutOverride = !currentlyMobile;
+detectAndApplyDeviceMode();
+if (appState.view === 'level') {
+renderVocabCards();
+if (appState.subTab === 'strokes') buildStrokeWriters();
+}
+}
 
-    async function loadLevel(level) {
-        state.currentLevel = level;
-        state.vocabPage = 1;
-        document.getElementById('search-input').value = '';
-        document.getElementById('level-title').textContent = LEVEL_META[level].title;
-        document.getElementById('level-desc').textContent = LEVEL_META[level].desc;
-        updateEndpointBanner();
+function toggleTheme() {
+const html = document.documentElement;
+const next = html.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+html.setAttribute('data-theme', next);
+document.getElementById('theme-btn').innerHTML = next === 'dark' ? '<span>☀️ Light</span>' : '<span>🌙 Dark</span>';
+}
 
-        const cacheKey = `${state.hskVersion}-${level}`;
-        const loader = document.getElementById('loading-indicator');
+function speakChinese(text) {
+if (!('speechSynthesis' in window) || !text) return;
+window.speechSynthesis.cancel();
+const utter = new SpeechSynthesisUtterance(text);
+utter.lang = 'zh-CN';
+utter.rate = 0.9;
+window.speechSynthesis.speak(utter);
+}
 
-        if (!state.vocabCache[cacheKey] || !state.grammarCache[level]) {
-            loader.style.display = 'block';
-        }
+function navigateApp(target) {
+document.querySelectorAll('.side-btn').forEach(b => b.classList.remove('active'));
+document.querySelectorAll('.lvl-chip').forEach(c => {
+c.classList.toggle('active', c.getAttribute('data-target') === String(target));
+});
+document.querySelectorAll('.mob-nav-item').forEach(m => m.classList.remove('active'));
 
-        try {
-            const [vocabData, grammarData] = await Promise.all([
-                fetchVocabData(level, state.hskVersion),
-                fetchGrammarData(level)
-            ]);
+document.getElementById('view-overview').style.display = target === 'overview' ? 'block' : 'none';
+document.getElementById('view-facts').style.display = target === 'facts' ? 'block' : 'none';
+document.getElementById('view-level').style.display = typeof target === 'number' ? 'block' : 'none';
 
-            state.vocabCache[cacheKey] = vocabData;
-            state.grammarCache[level] = grammarData;
+if (target === 'overview') {
+appState.view = 'overview';
+document.getElementById('side-overview')?.classList.add('active');
+document.getElementById('mob-nav-overview')?.classList.add('active');
+} else if (target === 'facts') {
+appState.view = 'facts';
+document.getElementById('side-facts')?.classList.add('active');
+document.getElementById('mob-nav-facts')?.classList.add('active');
+} else {
+appState.view = 'level';
+document.getElementById(`side-lvl-${target}`)?.classList.add('active');
+document.getElementById(`mob-nav-${appState.subTab}`)?.classList.add('active');
+loadHSKLevel(target);
+}
+window.scrollTo({ top: 0, behavior: 'smooth' });
+}
 
-            document.getElementById('stat-vocab').textContent = `Words (${state.hskVersion === 'old' ? 'HSK 2.0' : 'HSK 3.0'}): ${vocabData.length}`;
-            document.getElementById('stat-grammar').textContent = `Grammar Points: ${grammarData.length}`;
+function quickMobileJump(subTab) {
+if (appState.view !== 'level') {
+navigateApp(appState.level || 1);
+}
+setLevelSubTab(subTab);
+}
 
-            handleSearch();
-            if (vocabData.length > 0) {
-                document.getElementById('stroke-char-input').value = vocabData[0].hanzi;
-            }
-            if (state.activeSubTab === 'strokes') {
-                renderCharacterStrokes();
-            }
-        } catch (err) {
-            document.getElementById('vocab-grid').innerHTML = `<p style="color:red;">Error loading GitHub data: ${err.message}</p>`;
-        } finally {
-            loader.style.display = 'none';
-        }
-    }
+async function loadHSKLevel(lvl) {
+appState.level = lvl;
+appState.page = 1;
+document.getElementById('global-search').value = '';
 
-    function updateEndpointBanner() {
-        const vUrl = getVocabUrl(state.currentLevel, state.hskVersion);
-        const gUrl = getGrammarUrl(state.currentLevel);
-        document.getElementById('live-endpoint-display').innerHTML =
-            `<strong>Active GitHub Raw Endpoints:</strong><br>` +
-            `• Vocab JSON: <a href="${vUrl}" target="_blank" rel="noopener">${vUrl}</a><br>` +
-            `• Grammar CSV: <a href="${gUrl}" target="_blank" rel="noopener">${gUrl}</a>`;
-    }
+const info = LEVEL_INFO[lvl];
+document.getElementById('lvl-cefr-badge').textContent = info.cefr;
+document.getElementById('lvl-heading').textContent = info.title;
+document.getElementById('lvl-subtitle').textContent = info.desc;
 
-    async function reloadVocabVersion() {
-        state.hskVersion = document.getElementById('hsk-version-select').value;
-        await loadLevel(state.currentLevel);
-    }
+const vKey = `${appState.syllabus}-${lvl}`;
+const loader = document.getElementById('loader-box');
 
-    async function fetchVocabData(level, version) {
-        const key = `${version}-${level}`;
-        if (state.vocabCache[key]) return state.vocabCache[key];
+if (!appState.vocabCache[vKey] || !appState.grammarCache[lvl]) {
+loader.style.display = 'block';
+}
 
-        const res = await fetch(getVocabUrl(level, version));
-        if (!res.ok) throw new Error(`HTTP ${res.status} fetching vocabulary`);
-        const raw = await res.json();
+try {
+const [vocab, grammar] = await Promise.all([
+getVocabFromGitHub(lvl, appState.syllabus),
+getGrammarFromGitHub(lvl)
+]);
+appState.vocabCache[vKey] = vocab;
+appState.grammarCache[lvl] = grammar;
 
-        return raw.map(entry => {
-            const form = (entry.forms && entry.forms[0]) || {};
-            const transcriptions = form.transcriptions || {};
-            const meanings = form.meanings || [];
-            return {
-                hanzi: entry.simplified || '',
-                traditional: form.traditional || '',
-                pinyin: transcriptions.pinyin || '',
-                pos: (entry.pos || []).join(', '),
-                meaning: meanings.join('; ')
-            };
-        });
-    }
+document.getElementById('stat-vocab-pill').textContent = `📦 ${vocab.length} Words`;
+document.getElementById('stat-grammar-pill').textContent = `📘 ${grammar.length} Grammar Rules`;
 
-    async function fetchGrammarData(level) {
-        if (state.grammarCache[level]) return state.grammarCache[level];
+filterCurrentLevel();
+if (vocab.length > 0) {
+document.getElementById('stroke-input').value = vocab[0].hanzi;
+}
+if (appState.subTab === 'strokes') buildStrokeWriters();
+} catch (e) {
+document.getElementById('vocab-container').innerHTML = `<p style="color:var(--primary);">Failed to fetch GitHub dataset: ${e.message}</p>`;
+} finally {
+loader.style.display = 'none';
+}
+}
 
-        const res = await fetch(getGrammarUrl(level));
-        if (!res.ok) throw new Error(`HTTP ${res.status} fetching grammar`);
-        const csvText = await res.text();
-        return parseGrammarCSV(csvText);
-    }
+async function getVocabFromGitHub(level, syllabus) {
+const key = `${syllabus}-${level}`;
+if (appState.vocabCache[key]) return appState.vocabCache[key];
 
-    function parseCSVRow(line) {
-        const result = [];
-        let current = '';
-        let inQuotes = false;
-        for (let i = 0; i < line.length; i++) {
-            const ch = line[i];
-            if (ch === '"') {
-                if (inQuotes && line[i + 1] === '"') {
-                    current += '"';
-                    i++;
-                } else {
-                    inQuotes = !inQuotes;
-                }
-            } else if (ch === ',' && !inQuotes) {
-                result.push(current.trim());
-                current = '';
-            } else {
-                current += ch;
-            }
-        }
-        result.push(current.trim());
-        return result;
-    }
+const url = `https://raw.githubusercontent.com/drkameleon/complete-hsk-vocabulary/main/wordlists/exclusive/${syllabus}/${level}.json`;
+const res = await fetch(url);
+if (!res.ok) throw new Error(`HTTP ${res.status}`);
+const data = await res.json();
 
-    function parseGrammarCSV(csvText) {
-        const lines = csvText.split(/\r?\n/).filter(l => l.trim().length > 0);
-        if (lines.length <= 1) return [];
+return data.map(item => {
+const form = (item.forms && item.forms[0]) || {};
+const trans = form.transcriptions || {};
+return {
+hanzi: item.simplified || '',
+pinyin: trans.pinyin || '',
+pos: (item.pos || []).join(', '),
+meaning: (form.meanings || []).join('; ')
+};
+});
+}
 
-        const grouped = new Map();
+async function getGrammarFromGitHub(level) {
+if (appState.grammarCache[level]) return appState.grammarCache[level];
 
-        for (let i = 1; i < lines.length; i++) {
-            const cols = parseCSVRow(lines[i]);
-            if (cols.length < 8) continue;
+const url = `https://raw.githubusercontent.com/krmanik/Chinese-Grammar/master/CSV%20Files%20HSK1%20-%20HSK6/hsk${level}.csv`;
+const res = await fetch(url);
+if (!res.ok) throw new Error(`HTTP ${res.status}`);
+const text = await res.text();
+return parseGrammarCSV(text);
+}
 
-            const chinese = cols[1] || cols[0];
-            const pinyin = cols[2] || '';
-            const translation = cols[3] || '';
-            const structure = cols[5] || '';
-            const usedFor = cols[6] || '';
-            const title = cols[7] || structure || 'Grammar Point';
-            const url = cols[8] || '';
+function splitCSVLine(line) {
+const out = [];
+let cur = '';
+let quotes = false;
+for (let i = 0; i < line.length; i++) {
+const c = line[i];
+if (c === '"') {
+if (quotes && line[i + 1] === '"') {
+cur += '"';
+i++;
+} else {
+quotes = !quotes;
+}
+} else if (c === ',' && !quotes) {
+out.push(cur.trim());
+cur = '';
+} else {
+cur += c;
+}
+}
+out.push(cur.trim());
+return out;
+}
 
-            if (!grouped.has(title)) {
-                grouped.set(title, {
-                    title,
-                    structure,
-                    usedFor,
-                    url,
-                    examples: []
-                });
-            }
-            const item = grouped.get(title);
-            if (chinese && item.examples.length < 2) {
-                item.examples.push({ chinese, pinyin, translation });
-            }
-        }
-        return Array.from(grouped.values());
-    }
+function parseGrammarCSV(csv) {
+const lines = csv.split(/\r?\n/).filter(l => l.trim());
+const map = new Map();
+for (let i = 1; i < lines.length; i++) {
+const cols = splitCSVLine(lines[i]);
+if (cols.length < 8) continue;
+const zh = cols[1] || cols[0];
+const py = cols[2] || '';
+const en = cols[3] || '';
+const struct = cols[5] || '';
+const usage = cols[6] || '';
+const title = cols[7] || struct || 'Grammar Structure';
+const link = cols[8] || '';
 
-    function switchSubTab(tab) {
-        state.activeSubTab = tab;
-        document.getElementById('btn-tab-vocab').classList.toggle('active', tab === 'vocab');
-        document.getElementById('btn-tab-grammar').classList.toggle('active', tab === 'grammar');
-        document.getElementById('btn-tab-strokes').classList.toggle('active', tab === 'strokes');
+if (!map.has(title)) {
+map.set(title, { title, struct, usage, link, examples: [] });
+}
+const entry = map.get(title);
+if (zh && entry.examples.length < 2) {
+entry.examples.push({ zh, py, en });
+}
+}
+return Array.from(map.values());
+}
 
-        document.getElementById('subview-vocab').style.display = tab === 'vocab' ? 'block' : 'none';
-        document.getElementById('subview-grammar').style.display = tab === 'grammar' ? 'block' : 'none';
-        document.getElementById('subview-strokes').style.display = tab === 'strokes' ? 'block' : 'none';
-        document.getElementById('search-container').style.display = tab === 'strokes' ? 'none' : 'flex';
-        document.getElementById('hsk-version-select').style.display = tab === 'vocab' ? 'block' : 'none';
+function setLevelSubTab(tab) {
+appState.subTab = tab;
+document.getElementById('tab-btn-vocab').classList.toggle('active', tab === 'vocab');
+document.getElementById('tab-btn-grammar').classList.toggle('active', tab === 'grammar');
+document.getElementById('tab-btn-strokes').classList.toggle('active', tab === 'strokes');
 
-        if (tab === 'strokes') {
-            renderCharacterStrokes();
-        }
-    }
+document.getElementById('subpanel-vocab').style.display = tab === 'vocab' ? 'block' : 'none';
+document.getElementById('subpanel-grammar').style.display = tab === 'grammar' ? 'block' : 'none';
+document.getElementById('subpanel-strokes').style.display = tab === 'strokes' ? 'block' : 'none';
 
-    function handleSearch() {
-        const query = document.getElementById('search-input').value.trim().toLowerCase();
-        const vocabList = state.vocabCache[`${state.hskVersion}-${state.currentLevel}`] || [];
-        const grammarList = state.grammarCache[state.currentLevel] || [];
+document.getElementById('filter-bar').style.display = tab === 'strokes' ? 'none' : 'flex';
+document.getElementById('syllabus-select').style.display = tab === 'vocab' ? 'block' : 'none';
 
-        if (!query) {
-            state.filteredVocab = vocabList;
-            state.filteredGrammar = grammarList;
-        } else {
-            state.filteredVocab = vocabList.filter(v =>
-                v.hanzi.toLowerCase().includes(query) ||
-                v.pinyin.toLowerCase().includes(query) ||
-                v.meaning.toLowerCase().includes(query)
-            );
-            state.filteredGrammar = grammarList.filter(g =>
-                g.title.toLowerCase().includes(query) ||
-                g.structure.toLowerCase().includes(query) ||
-                g.usedFor.toLowerCase().includes(query) ||
-                g.examples.some(ex => ex.chinese.includes(query) || ex.translation.toLowerCase().includes(query))
-            );
-        }
+document.querySelectorAll('.mob-nav-item').forEach(m => m.classList.remove('active'));
+document.getElementById(`mob-nav-${tab}`)?.classList.add('active');
 
-        state.vocabPage = 1;
-        renderVocabGrid();
-        renderGrammarList();
-    }
+if (tab === 'strokes') buildStrokeWriters();
+}
 
-    function renderVocabGrid() {
-        const grid = document.getElementById('vocab-grid');
-        const total = state.filteredVocab.length;
+function changeSyllabusVersion() {
+appState.syllabus = document.getElementById('syllabus-select').value;
+loadHSKLevel(appState.level);
+}
 
-        if (total === 0) {
-            grid.innerHTML = `<p style="grid-column: 1/-1; text-align:center; padding: 2rem; color:#6c757d;">No matching vocabulary words found.</p>`;
-            document.getElementById('vocab-pagination').style.display = 'none';
-            return;
-        }
+function filterCurrentLevel() {
+const q = document.getElementById('global-search').value.trim().toLowerCase();
+const rawVocab = appState.vocabCache[`${appState.syllabus}-${appState.level}`] || [];
+const rawGrammar = appState.grammarCache[appState.level] || [];
 
-        const totalPages = Math.ceil(total / state.pageSize);
-        if (state.vocabPage > totalPages) state.vocabPage = totalPages;
+if (!q) {
+appState.filteredVocab = rawVocab;
+appState.filteredGrammar = rawGrammar;
+} else {
+appState.filteredVocab = rawVocab.filter(v =>
+v.hanzi.toLowerCase().includes(q) ||
+v.pinyin.toLowerCase().includes(q) ||
+v.meaning.toLowerCase().includes(q)
+);
+appState.filteredGrammar = rawGrammar.filter(g =>
+g.title.toLowerCase().includes(q) ||
+g.struct.toLowerCase().includes(q) ||
+g.usage.toLowerCase().includes(q) ||
+g.examples.some(ex => ex.zh.includes(q) || ex.en.toLowerCase().includes(q))
+);
+}
 
-        const start = (state.vocabPage - 1) * state.pageSize;
-        const pageItems = state.filteredVocab.slice(start, start + state.pageSize);
+appState.page = 1;
+renderVocabCards();
+renderGrammarCards();
+}
 
-        grid.innerHTML = pageItems.map(item => `
-            <div class="vocab-item" onclick="inspectWordStrokes('${item.hanzi.replace(/'/g, "\\'")}')">
-                <div>
-                    <div class="vocab-top">
-                        <span class="hanzi">${item.hanzi}</span>
-                        ${item.pos ? `<span class="pos-tag">${item.pos}</span>` : ''}
-                    </div>
-                    <div class="pinyin">${item.pinyin}</div>
-                    <div class="meaning">${item.meaning}</div>
-                </div>
-                <div style="margin-top:0.6rem; font-size:0.75rem; color:#adb5bd; text-align:right;">Click for strokes ✍️</div>
-            </div>
-        `).join('');
+function renderVocabCards() {
+const container = document.getElementById('vocab-container');
+const total = appState.filteredVocab.length;
 
-        const pagination = document.getElementById('vocab-pagination');
-        pagination.style.display = totalPages > 1 ? 'flex' : 'none';
-        document.getElementById('page-indicator').textContent = `Page ${state.vocabPage} of ${totalPages} (${total} words)`;
-        document.getElementById('prev-page-btn').disabled = state.vocabPage <= 1;
-        document.getElementById('next-page-btn').disabled = state.vocabPage >= totalPages;
-    }
+if (total === 0) {
+container.innerHTML = `<div style="grid-column:1/-1; text-align:center; padding:2rem; color:var(--text-muted);">No matching vocabulary words found.</div>`;
+document.getElementById('pager-bar').style.display = 'none';
+return;
+}
 
-    function changeVocabPage(delta) {
-        state.vocabPage += delta;
-        renderVocabGrid();
-        window.scrollTo({ top: 200, behavior: 'smooth' });
-    }
+const totalPages = Math.ceil(total / appState.pageSize);
+if (appState.page > totalPages) appState.page = totalPages;
 
-    function renderGrammarList() {
-        const container = document.getElementById('grammar-list');
-        if (state.filteredGrammar.length === 0) {
-            container.innerHTML = `<p style="text-align:center; padding: 2rem; color:#6c757d;">No matching grammar points found.</p>`;
-            return;
-        }
+const start = (appState.page - 1) * appState.pageSize;
+const slice = appState.filteredVocab.slice(start, start + appState.pageSize);
 
-        container.innerHTML = state.filteredGrammar.map(item => `
-            <div class="grammar-item">
-                <div class="grammar-header">
-                    <span class="grammar-title">${item.title}</span>
-                    ${item.url ? `<a class="wiki-link" href="${item.url}" target="_blank" rel="noopener">AllSet Grammar Wiki ↗</a>` : ''}
-                </div>
-                ${item.structure ? `<div class="grammar-structure">${item.structure}</div>` : ''}
-                ${item.usedFor ? `<p style="font-size:0.9rem; color:#495057; margin-bottom:0.5rem;"><strong>Usage:</strong> ${item.usedFor}</p>` : ''}
-                ${item.examples.map(ex => `
-                    <div class="grammar-example">
-                        <div class="ex-zh">${ex.chinese}</div>
-                        <div class="ex-py">${ex.pinyin}</div>
-                        <div class="ex-en">${ex.translation}</div>
-                    </div>
-                `).join('')}
-            </div>
-        `).join('');
-    }
+container.innerHTML = slice.map(w => {
+const safeHanzi = w.hanzi.replace(/'/g, "\\'");
+return `
+<div class="vocab-card" onclick="openWordInStrokeLab('${safeHanzi}')">
+<div>
+<div class="vocab-card-head">
+<span class="hanzi-lg">${w.hanzi}</span>
+<div class="card-actions">
+<button class="mini-btn" title="Pronounce" onclick="event.stopPropagation(); speakChinese('${safeHanzi}')">🔊</button>
+<button class="mini-btn" title="Stroke Order" onclick="event.stopPropagation(); openWordInStrokeLab('${safeHanzi}')">✍️</button>
+</div>
+</div>
+<div class="pinyin-text">${w.pinyin}</div>
+<div class="meaning-text">${w.meaning}</div>
+</div>
+${w.pos ? `<div><span class="pos-badge">${w.pos}</span></div>` : ''}
+</div>
+`;
+}).join('');
 
-    function inspectWordStrokes(hanzi) {
-        document.getElementById('stroke-char-input').value = hanzi;
-        switchSubTab('strokes');
-    }
+const pager = document.getElementById('pager-bar');
+pager.style.display = totalPages > 1 ? 'flex' : 'none';
+document.getElementById('pager-info').textContent = `Page ${appState.page} / ${totalPages} (${total})`;
+document.getElementById('btn-prev').disabled = appState.page <= 1;
+document.getElementById('btn-next').disabled = appState.page >= totalPages;
+}
 
-    function renderCharacterStrokes() {
-        const input = document.getElementById('stroke-char-input').value.trim();
-        const target = document.getElementById('hanzi-target');
-        const status = document.getElementById('quiz-status');
-        target.innerHTML = '';
-        status.textContent = '';
-        state.writers = [];
+function turnPage(delta) {
+appState.page += delta;
+renderVocabCards();
+window.scrollTo({ top: 140, behavior: 'smooth' });
+}
 
-        const chars = Array.from(input).filter(c => /[\u4e00-\u9fa5]/.test(c));
-        if (chars.length === 0) {
-            target.innerHTML = '<p style="color:#d90429;">Please enter at least one valid Chinese character.</p>';
-            return;
-        }
+function renderGrammarCards() {
+const container = document.getElementById('grammar-container');
+if (appState.filteredGrammar.length === 0) {
+container.innerHTML = `<div style="text-align:center; padding:2rem; color:var(--text-muted);">No matching grammar points found.</div>`;
+return;
+}
 
-        chars.forEach((char, idx) => {
-            const box = document.createElement('div');
-            box.id = `char-target-${idx}`;
-            box.className = 'char-box';
-            target.appendChild(box);
+container.innerHTML = appState.filteredGrammar.map(g => `
+<div class="grammar-card">
+<div class="grammar-top">
+<strong style="font-size:1.08rem;">${g.title}</strong>
+${g.link ? `<a href="${g.link}" target="_blank" rel="noopener" class="icon-btn" style="text-decoration:none; font-size:0.78rem;">AllSet Wiki ↗</a>` : ''}
+</div>
+${g.struct ? `<div class="grammar-formula">${g.struct}</div>` : ''}
+${g.usage ? `<div style="font-size:0.86rem; color:var(--text-muted); margin-bottom:0.45rem;"><strong>Function:</strong> ${g.usage}</div>` : ''}
+${g.examples.map(ex => {
+const safeZh = ex.zh.replace(/'/g, "\\'");
+return `
+<div class="example-box">
+<div style="display:flex; justify-content:space-between; align-items:center;">
+<span style="font-weight:700; font-size:1.05rem;">${ex.zh}</span>
+<button class="mini-btn" onclick="speakChinese('${safeZh}')" title="Listen">🔊</button>
+</div>
+<div style="font-size:0.84rem; color:var(--primary); font-style:italic;">${ex.py}</div>
+<div style="font-size:0.88rem; margin-top:0.15rem;">${ex.en}</div>
+</div>
+`;
+}).join('')}
+</div>
+`).join('');
+}
 
-            const writer = HanziWriter.create(box.id, char, {
-                width: 180,
-                height: 180,
-                padding: 12,
-                showOutline: true,
-                strokeAnimationSpeed: 1.2,
-                delayBetweenStrokes: 180,
-                strokeColor: '#8d0801',
-                radicalColor: '#d90429'
-            });
-            state.writers.push(writer);
-        });
-    }
+function openWordInStrokeLab(hanzi) {
+document.getElementById('stroke-input').value = hanzi;
+setLevelSubTab('strokes');
+}
 
-    async function animateAllStrokes() {
-        document.getElementById('quiz-status').textContent = 'Animating stroke order...';
-        for (const writer of state.writers) {
-            await new Promise(resolve => writer.animateCharacter({ onComplete: resolve }));
-        }
-        document.getElementById('quiz-status').textContent = 'Animation complete!';
-    }
+function buildStrokeWriters() {
+const raw = document.getElementById('stroke-input').value.trim();
+const wrap = document.getElementById('hanzi-canvas-wrap');
+const fb = document.getElementById('stroke-feedback');
+wrap.innerHTML = '';
+fb.textContent = '';
+appState.writers = [];
 
-    function quizAllStrokes() {
-        if (state.writers.length === 0) return;
-        document.getElementById('quiz-status').textContent = 'Draw the strokes inside the box(es) using your mouse or touchscreen!';
-        state.writers.forEach(writer => {
-            writer.quiz({
-                onComplete: function(summaryData) {
-                    document.getElementById('quiz-status').textContent =
-                        `Completed "${summaryData.character}" with ${summaryData.totalMistakes} mistake(s)!`;
-                }
-            });
-        });
-    }
+const chars = Array.from(raw).filter(c => /[\u4e00-\u9fa5]/.test(c));
+if (chars.length === 0) {
+fb.textContent = 'Please enter at least one valid Chinese character.';
+return;
+}
+
+const isMob = document.body.classList.contains('is-mobile');
+const boxSize = isMob ? 145 : 175;
+
+chars.forEach((ch, i) => {
+const div = document.createElement('div');
+div.id = `hanzi-slot-${i}`;
+div.className = 'hanzi-grid-box';
+wrap.appendChild(div);
+
+const writer = HanziWriter.create(div.id, ch, {
+width: boxSize,
+height: boxSize,
+padding: 10,
+showOutline: true,
+strokeAnimationSpeed: 1.25,
+delayBetweenStrokes: 160,
+strokeColor: '#be123c',
+radicalColor: '#e11d48'
+});
+appState.writers.push(writer);
+});
+}
+
+async function animateWriters() {
+const fb = document.getElementById('stroke-feedback');
+fb.textContent = 'Animating stroke order...';
+for (const w of appState.writers) {
+await new Promise(r => w.animateCharacter({ onComplete: r }));
+}
+fb.textContent = 'Animation finished!';
+}
+
+function startStrokeQuiz() {
+if (!appState.writers.length) return;
+const fb = document.getElementById('stroke-feedback');
+fb.textContent = 'Trace the strokes inside the box using mouse or touch!';
+appState.writers.forEach(w => {
+w.quiz({
+onComplete: (res) => {
+fb.textContent = `Great job! Completed "${res.character}" with ${res.totalMistakes} mistake(s).`;
+speakChinese(res.character);
+}
+});
+});
+}
+
+window.addEventListener('resize', detectAndApplyDeviceMode);
+window.addEventListener('keydown', (e) => {
+if (e.key === '/' && document.activeElement.tagName !== 'INPUT') {
+e.preventDefault();
+const searchEl = document.getElementById('global-search');
+if (searchEl && searchEl.offsetParent !== null) searchEl.focus();
+}
+});
+
+detectAndApplyDeviceMode();
 </script>
 </body>
 </html>
