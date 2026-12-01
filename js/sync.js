@@ -1,0 +1,907 @@
+"use strict";
+const Sync = (() => {
+  const SCOPE = "https://www.googleapis.com/auth/drive.appdata openid email profile";
+  const MAIN = "hsk-hub-sync.json";
+  const BK = "hsk-hub-backup-";
+  const STATE_KEY = "hsk_hub_sync";
+  const CID_KEY = "hsk_hub_gcid";
+  const DEV_KEY = "hsk_hub_device";
+  const API = "https://www.googleapis.com/drive/v3";
+  const UPLOAD = "https://www.googleapis.com/upload/drive/v3";
+  const TOMB_TTL = 120 * DAY;
+  const KEEP_REMOTE_BACKUPS = 7;
+  const KEEP_LOCAL_SNAPSHOTS = 5;
+  const LOCAL_ONLY_SETTINGS = ["voiceURI"];
+  const api = {};
+  let st = Object.assign({ on: false, auto: true, email: "", name: "", picture: "", last: 0, backupDay: "", err: "" }, store.get(STATE_KEY, {}));
+  let tokenClient = null;
+  let token = null;
+  let busy = null;
+  let timer = 0;
+  let dirty = false;
+  let applying = false;
+  let needAuth = false;
+  let wipe = false;
+  let status = "off";
+  let armed = false;
+  let lastGesture = 0;
+  let retryMs = 0;
+  let backupsCache = null;
+
+  const saveState = () => store.set(STATE_KEY, st);
+  const clientId = () => {
+    const own = store.get(CID_KEY, "");
+    if (own) return String(own).trim();
+    return window.HSK_CONFIG && window.HSK_CONFIG.googleClientId ? String(window.HSK_CONFIG.googleClientId).trim() : "";
+  };
+  const deviceId = () => {
+    let d = store.get(DEV_KEY, "");
+    if (!d) {
+      d = "d" + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+      store.set(DEV_KEY, d);
+    }
+    return d;
+  };
+  const num = (v, d = 0) => (Number.isFinite(Number(v)) ? Number(v) : d);
+  const recTime = r => (r ? num(r.mt) || num(r.last) : 0);
+  const deckTime = it => (it ? num(it.upd) || num(it.added) : 0);
+  const recSig = r => [num(r.mt), num(r.last), num(r.reps), num(r.iv), num(r.due), num(r.lapses), r.susp ? 1 : 0, r.leech ? 1 : 0].join("|");
+  const deckSig = it => [deckTime(it), it.note || "", it.meaning || "", it.pinyin || "", it.level || ""].join("|");
+  const todayKey = () => dayKey();
+
+  function cleanRec(k, r) {
+    if (!r || typeof r !== "object" || !Number.isFinite(Number(r.due))) return null;
+    const o = { k, h: String(r.h || k).slice(0, 300), p: String(r.p || "").slice(0, 400), m: String(r.m || "").slice(0, 600), l: num(r.l), iv: num(r.iv), ease: num(r.ease, 2.5), reps: num(r.reps), lapses: num(r.lapses), due: num(r.due), last: num(r.last), mt: num(r.mt) || num(r.last) };
+    if (r.liv) o.liv = num(r.liv);
+    if (r.susp) o.susp = true;
+    if (r.leech) o.leech = true;
+    return o;
+  }
+  function cleanDeckItem(it) {
+    if (!it || typeof it.hanzi !== "string" || !it.hanzi.trim()) return null;
+    const o = { hanzi: it.hanzi.trim().slice(0, 300), pinyin: String(it.pinyin || "").slice(0, 400), meaning: String(it.meaning || "").slice(0, 600), level: String(it.level || "Saved").slice(0, 40), note: String(it.note || "").slice(0, 500), added: num(it.added) || Date.now() };
+    if (it.upd) o.upd = num(it.upd);
+    return o;
+  }
+  function cleanSettings(s) {
+    const out = {};
+    if (!s || typeof s !== "object") return out;
+    Object.keys(DEFAULT_SETTINGS).forEach(k => {
+      if (LOCAL_ONLY_SETTINGS.includes(k)) return;
+      if (k in s && typeof s[k] === typeof DEFAULT_SETTINGS[k]) out[k] = s[k];
+    });
+    return out;
+  }
+  function emptyPayload() {
+    return { app: "hsk-hub", v: 2, updated: 0, device: "", srs: {}, deck: {}, tomb: { srs: {}, deck: {} }, days: {}, best: 0, settings: {}, smt: 0, misc: { qbest: 0, mocks: [] } };
+  }
+  function normalize(p) {
+    const out = emptyPayload();
+    if (!p || typeof p !== "object" || p.app !== "hsk-hub") return out;
+    out.updated = num(p.updated);
+    out.device = String(p.device || "");
+    Object.keys(p.srs || {})
+      .slice(0, 30000)
+      .forEach(k => {
+        const r = cleanRec(k, p.srs[k]);
+        if (r) out.srs[k] = r;
+      });
+    Object.keys(p.deck || {})
+      .slice(0, 30000)
+      .forEach(k => {
+        const it = cleanDeckItem(p.deck[k]);
+        if (it) out.deck[it.hanzi] = it;
+      });
+    const t = p.tomb || {};
+    ["srs", "deck"].forEach(w => {
+      Object.keys(t[w] || {}).forEach(k => {
+        const v = num(t[w][k]);
+        if (v) out.tomb[w][k] = v;
+      });
+    });
+    Object.keys(p.days || {}).forEach(d => {
+      const e = p.days[d];
+      if (e && typeof e === "object") {
+        const o = {};
+        Object.keys(e).forEach(f => {
+          if (Number.isFinite(Number(e[f]))) o[f] = Number(e[f]);
+        });
+        out.days[d] = o;
+      }
+    });
+    out.best = num(p.best);
+    out.settings = cleanSettings(p.settings);
+    out.smt = num(p.smt);
+    const m = p.misc || {};
+    out.misc.qbest = num(m.qbest);
+    out.misc.mocks = Array.isArray(m.mocks) ? m.mocks.filter(x => x && x.id).slice(0, 60) : [];
+    return out;
+  }
+
+  function snapshot() {
+    const srs = {};
+    Object.keys(S.srs).forEach(k => {
+      const r = cleanRec(k, S.srs[k]);
+      if (r) srs[k] = r;
+    });
+    const deck = {};
+    S.deck.forEach((v, k) => {
+      const it = cleanDeckItem(v);
+      if (it) deck[k] = it;
+    });
+    return { app: "hsk-hub", v: 2, updated: Date.now(), device: deviceId(), srs, deck, tomb: { srs: {}, deck: {} }, days: JSON.parse(JSON.stringify(S.stats.days || {})), best: num(S.stats.best), settings: cleanSettings(S.settings), smt: num(S.misc.smt), misc: { qbest: num(S.misc.qbest), mocks: Array.isArray(S.misc.mocks) ? S.misc.mocks.slice(0, 60) : [] } };
+  }
+
+  function mergeData(localIn, remoteIn, baseIn, opts) {
+    const local = localIn;
+    const remote = remoteIn || emptyPayload();
+    const base = baseIn && baseIn.srs ? baseIn : { srs: {}, deck: {} };
+    const force = !!(opts && opts.force);
+    const now = (opts && opts.now) || Date.now();
+    const res = { srs: {}, deck: {}, days: {}, best: 0, settings: {}, smt: 0, misc: { qbest: 0, mocks: [] }, tomb: { srs: {}, deck: {} }, push: false, pull: false, srsChanged: [], deckChanged: false, daysChanged: false, settingsPulled: false, miscChanged: false, localDeletes: 0 };
+    const guard = (b, l) => !force && ((l === 0 && b > 0) || (b >= 20 && l < b * 0.5));
+    const baseSrsKeys = Object.keys(base.srs);
+    const baseDeckKeys = Object.keys(base.deck || {});
+    const guardSrs = guard(baseSrsKeys.length, Object.keys(local.srs).length);
+    const guardDeck = !force && baseDeckKeys.length >= 20 && Object.keys(local.deck).length < baseDeckKeys.length * 0.5;
+    const tomb = { srs: Object.assign({}, (remote.tomb || {}).srs), deck: Object.assign({}, (remote.tomb || {}).deck) };
+    if (!guardSrs) baseSrsKeys.forEach(k => { if (!local.srs[k] && !tomb.srs[k]) tomb.srs[k] = now; });
+    if (!guardDeck) baseDeckKeys.forEach(k => { if (!local.deck[k] && !tomb.deck[k]) tomb.deck[k] = now; });
+
+    const srsKeys = new Set(Object.keys(local.srs).concat(Object.keys(remote.srs)));
+    srsKeys.forEach(k => {
+      const a = local.srs[k];
+      const b = remote.srs[k];
+      let win;
+      let from;
+      if (a && b) {
+        const ta = recTime(a);
+        const tb = recTime(b);
+        if (ta !== tb) from = ta > tb ? "a" : "b";
+        else if (num(a.last) !== num(b.last)) from = num(a.last) > num(b.last) ? "a" : "b";
+        else if (num(a.reps) !== num(b.reps)) from = num(a.reps) > num(b.reps) ? "a" : "b";
+        else from = "a";
+        win = from === "a" ? a : b;
+      } else if (a) {
+        win = a;
+        from = "a";
+      } else {
+        win = b;
+        from = "b";
+      }
+      const t = tomb.srs[k] || 0;
+      if (t && recTime(win) <= t) {
+        if (a) {
+          res.srsChanged.push(k);
+          res.localDeletes++;
+        }
+        if (b) res.push = true;
+        res.tomb.srs[k] = t;
+        return;
+      }
+      res.srs[k] = win;
+      if (a && b && recSig(a) === recSig(b)) return;
+      if (from === "a") res.push = true;
+      else {
+        res.pull = true;
+        res.srsChanged.push(k);
+      }
+    });
+    Object.keys(tomb.srs).forEach(k => {
+      if (!res.srs[k] && now - tomb.srs[k] < TOMB_TTL) res.tomb.srs[k] = tomb.srs[k];
+    });
+
+    const deckKeys = new Set(Object.keys(local.deck).concat(Object.keys(remote.deck)));
+    deckKeys.forEach(k => {
+      const a = local.deck[k];
+      const b = remote.deck[k];
+      let win;
+      let from;
+      if (a && b) {
+        const ta = deckTime(a);
+        const tb = deckTime(b);
+        from = ta >= tb ? "a" : "b";
+        win = from === "a" ? a : b;
+      } else if (a) {
+        win = a;
+        from = "a";
+      } else {
+        win = b;
+        from = "b";
+      }
+      const t = tomb.deck[k] || 0;
+      if (t && deckTime(win) <= t) {
+        if (a) res.deckChanged = true;
+        if (b) res.push = true;
+        res.tomb.deck[k] = t;
+        return;
+      }
+      res.deck[k] = win;
+      if (a && b && deckSig(a) === deckSig(b)) return;
+      if (from === "a") res.push = true;
+      else {
+        res.pull = true;
+        res.deckChanged = true;
+      }
+    });
+    Object.keys(tomb.deck).forEach(k => {
+      if (!res.deck[k] && now - tomb.deck[k] < TOMB_TTL) res.tomb.deck[k] = tomb.deck[k];
+    });
+
+    const dayKeys = new Set(Object.keys(local.days).concat(Object.keys(remote.days)));
+    dayKeys.forEach(d => {
+      const a = local.days[d] || {};
+      const b = remote.days[d] || {};
+      const o = {};
+      new Set(Object.keys(a).concat(Object.keys(b))).forEach(f => {
+        const va = num(a[f]);
+        const vb = num(b[f]);
+        o[f] = Math.max(va, vb);
+        if (va > vb) res.push = true;
+        if (vb > va) {
+          res.pull = true;
+          res.daysChanged = true;
+        }
+      });
+      res.days[d] = o;
+    });
+    res.best = Math.max(num(local.best), num(remote.best));
+    if (res.best > num(remote.best)) res.push = true;
+    if (res.best > num(local.best)) res.daysChanged = true;
+
+    if (num(remote.smt) > num(local.smt) && Object.keys(remote.settings).length) {
+      res.settings = Object.assign({}, local.settings, remote.settings);
+      res.smt = remote.smt;
+      res.settingsPulled = true;
+      res.pull = true;
+    } else {
+      res.settings = local.settings;
+      res.smt = num(local.smt);
+      if (num(local.smt) > num(remote.smt)) res.push = true;
+    }
+
+    res.misc.qbest = Math.max(num(local.misc.qbest), num(remote.misc.qbest));
+    if (res.misc.qbest > num(remote.misc.qbest)) res.push = true;
+    if (res.misc.qbest > num(local.misc.qbest)) res.miscChanged = true;
+    const mocks = new Map();
+    (local.misc.mocks || []).concat(remote.misc.mocks || []).forEach(m => {
+      if (m && m.id && !mocks.has(m.id)) mocks.set(m.id, m);
+    });
+    res.misc.mocks = Array.from(mocks.values()).sort((x, y) => num(y.ts) - num(x.ts)).slice(0, 30);
+    const lm = new Set((local.misc.mocks || []).map(m => m.id));
+    const rm = new Set((remote.misc.mocks || []).map(m => m.id));
+    if (res.misc.mocks.some(m => !lm.has(m.id))) res.miscChanged = true;
+    if (res.misc.mocks.some(m => !rm.has(m.id))) res.push = true;
+    return res;
+  }
+
+  function buildPayload(res) {
+    return { app: "hsk-hub", v: 2, updated: Date.now(), device: deviceId(), srs: res.srs, deck: res.deck, tomb: res.tomb, days: res.days, best: res.best, settings: res.settings, smt: res.smt, misc: res.misc };
+  }
+
+  function applyMerged(res) {
+    applying = true;
+    try {
+      const changed = [];
+      Object.keys(S.srs).forEach(k => {
+        if (!res.srs[k]) {
+          delete S.srs[k];
+          changed.push(k);
+        }
+      });
+      Object.keys(res.srs).forEach(k => {
+        const cur = S.srs[k];
+        if (!cur || recSig(cur) !== recSig(res.srs[k])) {
+          S.srs[k] = Object.assign({}, res.srs[k]);
+          changed.push(k);
+        }
+      });
+      if (changed.length) {
+        if (DB.ok) DB.markSrs(changed.length > 2000 ? null : changed);
+        else store.set(K.srs, S.srs);
+      }
+      let deckDiff = false;
+      if (S.deck.size !== Object.keys(res.deck).length) deckDiff = true;
+      else
+        for (const k of Object.keys(res.deck)) {
+          const cur = S.deck.get(k);
+          if (!cur || deckSig(cur) !== deckSig(res.deck[k])) {
+            deckDiff = true;
+            break;
+          }
+        }
+      if (deckDiff) {
+        S.deck.clear();
+        Object.keys(res.deck).forEach(k => S.deck.set(k, Object.assign({}, res.deck[k])));
+        store.set(K.deck, Array.from(S.deck.values()));
+      }
+      if (res.daysChanged) {
+        S.stats.days = res.days;
+        S.stats.best = Math.max(res.best, num(S.stats.best));
+        if (DB.ok) DB.markStats();
+        else store.set(K.stats, S.stats);
+      }
+      if (res.settingsPulled) {
+        const keep = {};
+        LOCAL_ONLY_SETTINGS.forEach(k => (keep[k] = S.settings[k]));
+        S.settings = Object.assign({}, DEFAULT_SETTINGS, S.settings, res.settings, keep);
+        S.misc.smt = res.smt;
+        store.set(K.settings, S.settings);
+      }
+      if (res.miscChanged) {
+        S.misc.qbest = Math.max(num(S.misc.qbest), res.misc.qbest);
+        S.misc.mocks = res.misc.mocks;
+      }
+      if (res.settingsPulled || res.miscChanged) store.set(K.misc, S.misc);
+      return { changed: changed.length, deckDiff, settings: res.settingsPulled };
+    } finally {
+      applying = false;
+    }
+  }
+
+  function refreshUi(info) {
+    try {
+      refreshBadges();
+      if (info.settings) applySettings();
+      const n = S.route.name;
+      if (["home", "stats", "saved", "settings"].includes(n) && VIEW_ENTER[n]) VIEW_ENTER[n]();
+    } catch (e) {}
+  }
+
+  function ensureGis() {
+    return new Promise((resolve, reject) => {
+      if (window.google && window.google.accounts && window.google.accounts.oauth2) return resolve();
+      const exist = document.querySelector("script[data-gsi]");
+      const done = () => (window.google && window.google.accounts ? resolve() : reject(new Error("Google sign-in did not load")));
+      if (exist) {
+        exist.addEventListener("load", done);
+        exist.addEventListener("error", () => reject(new Error("Google sign-in could not be loaded")));
+        return;
+      }
+      const s = document.createElement("script");
+      s.src = "https://accounts.google.com/gsi/client";
+      s.async = true;
+      s.dataset.gsi = "1";
+      s.onload = done;
+      s.onerror = () => reject(new Error("Google sign-in could not be loaded"));
+      document.head.append(s);
+    });
+  }
+  async function requestToken(interactive) {
+    await ensureGis();
+    const cid = clientId();
+    if (!cid) throw new Error("Add your Google client ID first");
+    if (!tokenClient || tokenClient.__cid !== cid) {
+      tokenClient = window.google.accounts.oauth2.initTokenClient({ client_id: cid, scope: SCOPE, callback: () => {}, error_callback: () => {} });
+      tokenClient.__cid = cid;
+    }
+    return new Promise((resolve, reject) => {
+      tokenClient.callback = r => {
+        if (!r || r.error) return reject(new Error((r && (r.error_description || r.error)) || "Sign-in failed"));
+        token = { v: r.access_token, exp: Date.now() + (num(r.expires_in, 3600) - 90) * 1000 };
+        resolve(token.v);
+      };
+      tokenClient.error_callback = e => reject(new Error(e && e.type ? e.type : "popup_failed"));
+      const opt = { prompt: interactive && !st.email ? "select_account" : "" };
+      if (st.email) opt.hint = st.email;
+      try {
+        tokenClient.requestAccessToken(opt);
+      } catch (e) {
+        reject(e);
+      }
+    });
+  }
+  async function getToken(interactive) {
+    if (token && token.exp > Date.now()) return token.v;
+    return requestToken(interactive);
+  }
+
+  async function gfetch(url, init, again = true) {
+    const tk = await getToken(false);
+    const headers = Object.assign({}, (init && init.headers) || {}, { Authorization: "Bearer " + tk });
+    const res = await fetch(url, Object.assign({}, init || {}, { headers }));
+    if (res.status === 401 && again) {
+      token = null;
+      return gfetch(url, init, false);
+    }
+    if (!res.ok) {
+      const e = new Error("Drive error " + res.status);
+      e.status = res.status;
+      throw e;
+    }
+    return res;
+  }
+  const q = s => encodeURIComponent(s);
+  async function listFiles(query) {
+    const out = [];
+    let page = "";
+    do {
+      const res = await gfetch(`${API}/files?spaces=appDataFolder&pageSize=100&orderBy=createdTime&fields=nextPageToken,files(id,name,createdTime,modifiedTime,size,version)&q=${q(query)}${page ? "&pageToken=" + page : ""}`);
+      const j = await res.json();
+      (j.files || []).forEach(f => out.push(f));
+      page = j.nextPageToken || "";
+    } while (page);
+    return out;
+  }
+  async function downloadJson(id) {
+    const res = await gfetch(`${API}/files/${id}?alt=media`);
+    return res.json();
+  }
+  async function getVersion(id) {
+    const res = await gfetch(`${API}/files/${id}?fields=version`);
+    const j = await res.json();
+    return String(j.version || "");
+  }
+  async function createFile(name, obj) {
+    const b = "hskhub" + Math.random().toString(36).slice(2);
+    const body = `--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({ name, parents: ["appDataFolder"] })}\r\n--${b}\r\nContent-Type: application/json\r\n\r\n${JSON.stringify(obj)}\r\n--${b}--`;
+    const res = await gfetch(`${UPLOAD}/files?uploadType=multipart&fields=id,version`, { method: "POST", headers: { "Content-Type": `multipart/related; boundary=${b}` }, body });
+    return res.json();
+  }
+  async function updateFile(id, obj) {
+    const res = await gfetch(`${UPLOAD}/files/${id}?uploadType=media&fields=id,version`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(obj) });
+    return res.json();
+  }
+  async function deleteFile(id) {
+    try {
+      await gfetch(`${API}/files/${id}`, { method: "DELETE" });
+    } catch (e) {
+      if (e.status !== 404) throw e;
+    }
+  }
+
+  async function loadRemote() {
+    const files = await listFiles(`name = '${MAIN}' and trashed = false`);
+    if (!files.length) return { payload: null, id: null, version: "", extras: [] };
+    const main = files[0];
+    let payload = normalize(await downloadJson(main.id));
+    const extras = [];
+    for (const f of files.slice(1)) {
+      try {
+        const other = normalize(await downloadJson(f.id));
+        const m = mergeData(payload, other, null, { force: true });
+        payload = buildPayload(m);
+      } catch (e) {}
+      extras.push(f.id);
+    }
+    return { payload, id: main.id, version: String(main.version || ""), extras };
+  }
+
+  async function loadBase() {
+    const b = await DB.kvGet("syncBase");
+    if (!b || b.email !== st.email) return { srs: {}, deck: {} };
+    return b;
+  }
+  function makeBase(res) {
+    const srs = {};
+    Object.keys(res.srs).forEach(k => (srs[k] = recTime(res.srs[k])));
+    const deck = {};
+    Object.keys(res.deck).forEach(k => (deck[k] = deckTime(res.deck[k])));
+    return { email: st.email, srs, deck, at: Date.now() };
+  }
+
+  async function takeSnapshot(tag) {
+    const p = snapshot();
+    await DB.kvPut("snap:" + tag, p);
+    const keys = (await DB.kvKeys("snap:")).filter(k => /^snap:\d{4}-\d{2}-\d{2}$/.test(k)).sort();
+    while (keys.length > KEEP_LOCAL_SNAPSHOTS) await DB.kvDelete(keys.shift());
+  }
+
+  async function remoteBackup(payload) {
+    const today = todayKey();
+    const name = `${BK}${today}.json`;
+    const files = await listFiles(`name contains '${BK}' and trashed = false`);
+    const same = files.find(f => f.name === name);
+    if (same) await updateFile(same.id, payload);
+    else await createFile(name, payload);
+    const names = new Set(files.map(f => f.name));
+    names.add(name);
+    const keep = new Set(Array.from(names).sort().reverse().slice(0, KEEP_REMOTE_BACKUPS));
+    for (const f of files) if (!keep.has(f.name)) await deleteFile(f.id);
+    st.backupDay = today;
+    saveState();
+    backupsCache = null;
+  }
+
+  function setStatus(s, msg) {
+    status = s;
+    if (msg !== undefined) st.err = msg || "";
+    renderPill();
+    render();
+  }
+
+  async function run(reason) {
+    if (!st.on) return null;
+    if (busy) {
+      dirty = true;
+      return busy;
+    }
+    dirty = false;
+    busy = (async () => {
+      setStatus("syncing");
+      try {
+        if (navigator.onLine === false) {
+          setStatus("offline");
+          return false;
+        }
+        await STORAGE_READY;
+        try {
+          await getToken(false);
+        } catch (e) {
+          needAuth = true;
+          setStatus("auth", "Sign-in needed to continue syncing");
+          armGesture();
+          return false;
+        }
+        needAuth = false;
+        let ok = false;
+        for (let attempt = 0; attempt < 3 && !ok; attempt++) {
+          const remote = await loadRemote();
+          const local = snapshot();
+          const base = await loadBase();
+          const res = mergeData(local, remote.payload, base, { force: wipe });
+          const lose = Object.keys(S.srs).length;
+          if (res.localDeletes > 20 && res.localDeletes > lose * 0.3) await takeSnapshot("pre-merge");
+          const info = applyMerged(res);
+          const payload = buildPayload(res);
+          if (!remote.payload || res.push || remote.extras.length) {
+            if (remote.id) {
+              const cur = await getVersion(remote.id);
+              if (remote.version && cur !== remote.version) continue;
+              await updateFile(remote.id, payload);
+            } else {
+              await createFile(MAIN, payload);
+            }
+            for (const id of remote.extras) await deleteFile(id);
+          }
+          await DB.kvPut("syncBase", makeBase(res));
+          if (info.changed || info.deckDiff || info.settings) refreshUi(info);
+          if (st.backupDay !== todayKey()) {
+            try {
+              await remoteBackup(payload);
+            } catch (e) {}
+          }
+          ok = true;
+        }
+        if (!ok) throw new Error("Another device is syncing. Will retry.");
+        wipe = false;
+        st.last = Date.now();
+        st.err = "";
+        saveState();
+        retryMs = 0;
+        setStatus("idle", "");
+        return true;
+      } catch (e) {
+        const offline = navigator.onLine === false || e instanceof TypeError;
+        retryMs = Math.min(300000, (retryMs || 15000) * 2);
+        setStatus(offline ? "offline" : "error", offline ? "" : e.message || "Sync failed");
+        clearTimeout(timer);
+        timer = setTimeout(() => run("retry"), retryMs);
+        return false;
+      } finally {
+        busy = null;
+        if (dirty && st.on && status === "idle") {
+          clearTimeout(timer);
+          timer = setTimeout(() => run("again"), 2500);
+        }
+      }
+    })();
+    return busy;
+  }
+
+  function armGesture() {
+    if (armed) return;
+    armed = true;
+    document.addEventListener(
+      "click",
+      () => {
+        armed = false;
+        if (!st.on || !needAuth) return;
+        if (Date.now() - lastGesture < 120000) return;
+        lastGesture = Date.now();
+        getToken(true).then(
+          () => {
+            needAuth = false;
+            run("regain");
+          },
+          () => armGesture()
+        );
+      },
+      { once: true, capture: true }
+    );
+  }
+
+  api.touch = () => {
+    if (applying) return;
+    dirty = true;
+    if (!st.on || !st.auto) return;
+    clearTimeout(timer);
+    timer = setTimeout(() => run("change"), 6000);
+  };
+
+  async function fetchUser(tk) {
+    try {
+      const r = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", { headers: { Authorization: "Bearer " + tk } });
+      if (r.ok) return r.json();
+    } catch (e) {}
+    return {};
+  }
+
+  async function connect() {
+    if (!clientId()) {
+      toast("Add your Google client ID first");
+      return;
+    }
+    try {
+      setStatus("syncing");
+      const tk = await getToken(true);
+      const u = await fetchUser(tk);
+      const prev = st.email;
+      st.on = true;
+      st.email = u.email || st.email || "";
+      st.name = u.name || "";
+      st.picture = u.picture || "";
+      st.err = "";
+      if (prev && prev !== st.email) await DB.kvDelete("syncBase");
+      saveState();
+      await takeSnapshot("pre-connect");
+      toast("Connected to Google. Syncing…");
+      await run("connect");
+    } catch (e) {
+      setStatus(st.on ? "error" : "off", e.message === "popup_closed" ? "Sign-in was closed" : e.message || "Sign-in failed");
+    }
+  }
+  async function disconnect() {
+    const tk = token && token.v;
+    st.on = false;
+    st.email = "";
+    st.name = "";
+    st.picture = "";
+    st.last = 0;
+    saveState();
+    token = null;
+    needAuth = false;
+    clearTimeout(timer);
+    await DB.kvDelete("syncBase");
+    try {
+      if (tk && window.google && window.google.accounts) window.google.accounts.oauth2.revoke(tk, () => {});
+    } catch (e) {}
+    setStatus("off", "");
+    toast("Signed out. Your progress stays on this device.");
+  }
+  async function deleteCloud() {
+    const ok = await dialogAsk({ title: "Delete cloud data?", message: "This permanently deletes the synced progress and every backup stored in your Google Drive for HSK Hub. Data on this device is not touched.", okLabel: "Delete cloud data", danger: true });
+    if (!ok) return;
+    try {
+      const files = await listFiles("trashed = false");
+      for (const f of files) await deleteFile(f.id);
+      await DB.kvDelete("syncBase");
+      st.backupDay = "";
+      saveState();
+      backupsCache = null;
+      toast("Cloud data deleted");
+      render();
+    } catch (e) {
+      toast("Could not delete cloud data: " + (e.message || "error"));
+    }
+  }
+
+  function adopt(payloadIn) {
+    const p = normalize(payloadIn);
+    const now = Date.now();
+    applying = true;
+    try {
+      const srs = {};
+      Object.keys(p.srs).forEach(k => (srs[k] = Object.assign({}, p.srs[k], { mt: now })));
+      S.srs = srs;
+      if (DB.ok) DB.markSrs();
+      else store.set(K.srs, S.srs);
+      S.deck.clear();
+      Object.keys(p.deck).forEach(k => S.deck.set(k, Object.assign({}, p.deck[k], { upd: now })));
+      store.set(K.deck, Array.from(S.deck.values()));
+      S.stats = { days: p.days, best: p.best };
+      if (DB.ok) DB.markStats();
+      else store.set(K.stats, S.stats);
+      if (Object.keys(p.settings).length) {
+        const keep = {};
+        LOCAL_ONLY_SETTINGS.forEach(k => (keep[k] = S.settings[k]));
+        S.settings = Object.assign({}, DEFAULT_SETTINGS, p.settings, keep);
+      }
+      S.misc.smt = now;
+      S.misc.qbest = Math.max(num(S.misc.qbest), p.misc.qbest);
+      S.misc.mocks = p.misc.mocks;
+      store.set(K.settings, S.settings);
+      store.set(K.misc, S.misc);
+    } finally {
+      applying = false;
+    }
+    wipe = true;
+    applySettings();
+    refreshBadges();
+    if (VIEW_ENTER[S.route.name]) VIEW_ENTER[S.route.name]();
+    dirty = true;
+    if (st.on) run("restore");
+  }
+
+  async function listBackups() {
+    const out = { remote: [], local: [], error: "" };
+    const keys = (await DB.kvKeys("snap:")).sort().reverse();
+    for (const k of keys) {
+      const p = await DB.kvGet(k);
+      if (p && p.srs) out.local.push({ key: k, label: k.slice(5), srs: Object.keys(p.srs).length, deck: Object.keys(p.deck || {}).length });
+    }
+    if (st.on) {
+      try {
+        const files = await listFiles(`name contains '${BK}' and trashed = false`);
+        out.remote = files.sort((a, b) => (a.name < b.name ? 1 : -1)).map(f => ({ id: f.id, label: f.name.replace(BK, "").replace(".json", ""), size: num(f.size) }));
+      } catch (e) {
+        out.error = e.message || "Could not list backups";
+      }
+    }
+    backupsCache = out;
+    return out;
+  }
+  async function restoreRemote(id) {
+    const ok = await dialogAsk({ title: "Restore this backup?", message: "Your current progress on this device is replaced by the backup, then synced to your other devices. A local snapshot is kept first.", okLabel: "Restore", danger: true });
+    if (!ok) return;
+    try {
+      const p = await downloadJson(id);
+      await takeSnapshot("pre-restore");
+      adopt(p);
+      toast("Backup restored");
+    } catch (e) {
+      toast("Could not restore: " + (e.message || "error"));
+    }
+  }
+  async function restoreLocal(key) {
+    const ok = await dialogAsk({ title: "Restore this snapshot?", message: "Your current progress on this device is replaced by the snapshot.", okLabel: "Restore", danger: true });
+    if (!ok) return;
+    const p = await DB.kvGet(key);
+    if (!p) return toast("Snapshot not found");
+    await takeSnapshot("pre-restore");
+    adopt(p);
+    toast("Snapshot restored");
+  }
+  async function backupNow() {
+    if (!st.on) return;
+    try {
+      setStatus("syncing");
+      await getToken(false);
+      await remoteBackup(snapshot());
+      await takeSnapshot(todayKey());
+      setStatus("idle", "");
+      toast("Backup saved to Google Drive");
+      backupsCache = null;
+      render();
+    } catch (e) {
+      setStatus("error", e.message || "Backup failed");
+    }
+  }
+
+  const ago = t => {
+    if (!t) return "never";
+    const s = Math.round((Date.now() - t) / 1000);
+    if (s < 45) return "just now";
+    if (s < 3600) return `${Math.round(s / 60)} min ago`;
+    if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+    return new Date(t).toLocaleDateString();
+  };
+
+  function renderPill() {
+    const el = $("#sync-pill");
+    if (!el) return;
+    if (!st.on) {
+      el.hidden = true;
+      return;
+    }
+    el.hidden = false;
+    const map = { idle: ["Synced", ""], syncing: ["Syncing…", ""], error: ["Sync error", "off"], offline: ["Sync paused", ""], auth: ["Sign in to sync", "off"], off: ["", ""] };
+    const m = map[status] || map.idle;
+    el.textContent = m[0];
+    el.className = "net-pill dict show" + (m[1] ? " bad" : "");
+    el.title = st.email ? `Google account: ${st.email}` : "";
+  }
+
+  function render() {
+    const box = $("#sync-card");
+    if (!box || box.closest("[hidden]")) return;
+    const cid = clientId();
+    let body = "";
+    if (!st.on) {
+      body = `<p class="small muted">Sign in with Google to keep your progress in sync across phone, tablet and computer. Data is stored in a hidden app folder in your own Google Drive that only HSK Hub can open.</p>`;
+      if (!cid) {
+        body += `<div class="setting"><div><b>Google client ID</b><span class="d">Create a free OAuth client (Web application) in Google Cloud, add this site's address as an authorized JavaScript origin, then paste the client ID.</span></div></div><div class="row"><input class="input grow" id="sync-cid" placeholder="123456789-abc.apps.googleusercontent.com" aria-label="Google client ID" autocomplete="off" spellcheck="false"><button class="btn primary" data-act="sync-save-cid">Save</button></div>`;
+      } else {
+        body += `<div class="row mt"><button class="btn primary" data-act="sync-connect">${ico("globe")}Sign in with Google</button>${store.get(CID_KEY, "") ? `<button class="btn ghost" data-act="sync-clear-cid">Change client ID</button>` : ""}</div>`;
+      }
+      if (st.err) body += `<p class="small mt-s" style="color:var(--seal)">${esc(st.err)}</p>`;
+    } else {
+      const label = { idle: "Up to date", syncing: "Syncing…", error: "Sync failed, retrying", offline: "Waiting for connection", auth: "Sign in again to resume", off: "" }[status] || "";
+      body = `<div class="setting"><div style="display:flex;gap:.7rem;align-items:center">${st.picture ? `<img src="${esc(st.picture)}" alt="" width="36" height="36" style="border-radius:50%" referrerpolicy="no-referrer">` : ""}<div><b>${esc(st.name || st.email)}</b><span class="d">${esc(st.email)}</span></div></div><span class="chip ${status === "idle" ? "jade" : ""}">${esc(label)}</span></div>
+<div class="setting"><div><b>Last sync</b><span class="d">${esc(ago(st.last))}${st.err ? ` · ${esc(st.err)}` : ""}</span></div><button class="btn" data-act="sync-now" ${status === "syncing" ? "disabled" : ""}>${ico("repeat")}Sync now</button></div>
+<div class="setting"><div><b>Automatic sync</b><span class="d">Sync a few seconds after changes, when you return to the app and every few minutes.</span></div><label class="switch"><input type="checkbox" data-act="sync-auto" ${st.auto ? "checked" : ""} aria-label="Automatic sync"><span></span></label></div>
+<div class="setting"><div><b>Backups</b><span class="d">A daily copy is kept in Drive (last ${KEEP_REMOTE_BACKUPS}) and on this device (last ${KEEP_LOCAL_SNAPSHOTS}).</span></div><div class="row"><button class="btn" data-act="sync-backup-now">Back up now</button><button class="btn" data-act="sync-list">Show backups</button></div></div>
+<div id="sync-backups">${backupsHTML()}</div>
+<div class="row mt"><button class="btn" data-act="sync-disconnect">Sign out</button><button class="btn danger" data-act="sync-delete-cloud">Delete cloud data</button></div>`;
+    }
+    box.innerHTML = `<h2 class="sec">Google sync &amp; backup</h2>${body}`;
+  }
+  function backupsHTML() {
+    const b = backupsCache;
+    if (!b) return "";
+    const rows = [];
+    b.remote.forEach(r => rows.push(`<div class="setting"><div><b>Drive · ${esc(r.label)}</b><span class="d">${r.size ? Math.round(r.size / 1024) + " KB" : ""}</span></div><button class="btn sm" data-act="sync-restore" data-id="${esc(r.id)}">Restore</button></div>`));
+    b.local.forEach(r => rows.push(`<div class="setting"><div><b>This device · ${esc(r.label)}</b><span class="d">${r.srs} review cards · ${r.deck} saved</span></div><button class="btn sm" data-act="sync-restore-local" data-key="${esc(r.key)}">Restore</button></div>`));
+    if (b.error) rows.push(`<p class="small" style="color:var(--seal)">${esc(b.error)}</p>`);
+    return rows.length ? rows.join("") : `<p class="small muted">No backups yet.</p>`;
+  }
+
+  A["sync-save-cid"] = () => {
+    const v = ($("#sync-cid") || {}).value || "";
+    if (!/^[\w.-]+\.apps\.googleusercontent\.com$/.test(v.trim())) return toast("That does not look like a Google client ID");
+    store.set(CID_KEY, v.trim());
+    tokenClient = null;
+    render();
+  };
+  A["sync-clear-cid"] = () => {
+    store.remove(CID_KEY);
+    tokenClient = null;
+    render();
+  };
+  A["sync-connect"] = () => connect();
+  A["sync-now"] = () => run("manual");
+  A["sync-auto"] = el => {
+    st.auto = !!el.checked;
+    saveState();
+    if (st.auto) run("auto-on");
+  };
+  A["sync-disconnect"] = () => disconnect();
+  A["sync-delete-cloud"] = () => deleteCloud();
+  A["sync-backup-now"] = () => backupNow();
+  A["sync-list"] = async () => {
+    await listBackups();
+    render();
+  };
+  A["sync-restore"] = el => restoreRemote(el.dataset.id);
+  A["sync-restore-local"] = el => restoreLocal(el.dataset.key);
+
+  api.render = () => {
+    if (!backupsCache) listBackups().then(() => render()).catch(() => {});
+    render();
+  };
+  api.wipeIntent = () => {
+    wipe = true;
+  };
+  api.run = run;
+  api.merge = mergeData;
+  api.normalize = normalize;
+  api.snapshot = snapshot;
+  api.state = () => Object.assign({ status }, st);
+  api.takeSnapshot = takeSnapshot;
+  api.adopt = adopt;
+
+  api.init = () => {
+    HOOKS.change = () => api.touch();
+    renderPill();
+    STORAGE_READY.then(() => {
+      if (Object.keys(S.srs).length || S.deck.size) setTimeout(() => takeSnapshot(todayKey()).catch(() => {}), 6000);
+      if (st.on) {
+        status = "idle";
+        renderPill();
+        setTimeout(() => run("start"), 1500);
+      }
+    });
+    document.addEventListener("visibilitychange", () => {
+      if (!st.on) return;
+      if (document.visibilityState === "visible") {
+        if (Date.now() - st.last > 90000) run("visible");
+      } else if (dirty && st.auto) run("hidden");
+    });
+    window.addEventListener("online", () => st.on && run("online"));
+    setInterval(() => {
+      if (st.on && st.auto && document.visibilityState === "visible" && navigator.onLine !== false) run("tick");
+    }, 300000);
+  };
+
+  return api;
+})();
