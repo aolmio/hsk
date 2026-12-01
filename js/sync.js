@@ -27,6 +27,8 @@ const Sync = (() => {
   let lastGesture = 0;
   let retryMs = 0;
   let backupsCache = null;
+  let e403 = false;
+  let scopeMissing = false;
 
   const saveState = () => store.set(STATE_KEY, st);
   const clientId = () => {
@@ -378,11 +380,18 @@ const Sync = (() => {
     return new Promise((resolve, reject) => {
       tokenClient.callback = r => {
         if (!r || r.error) return reject(new Error((r && (r.error_description || r.error)) || "Sign-in failed"));
+        try {
+          if (window.google.accounts.oauth2.hasGrantedAllScopes && !window.google.accounts.oauth2.hasGrantedAllScopes(r, "https://www.googleapis.com/auth/drive.appdata")) {
+            const err = new Error("Drive permission was not granted. On the Google screen, tick the box that lets HSK Hub see and manage its own configuration data in your Google Drive, then continue.");
+            err.code = "scope";
+            return reject(err);
+          }
+        } catch (e) {}
         token = { v: r.access_token, exp: Date.now() + (num(r.expires_in, 3600) - 90) * 1000 };
         resolve(token.v);
       };
       tokenClient.error_callback = e => reject(new Error(e && e.type ? e.type : "popup_failed"));
-      const opt = { prompt: interactive && !st.email ? "select_account" : "" };
+      const opt = { prompt: interactive ? (st.email ? "consent" : "select_account consent") : "", include_granted_scopes: false };
       if (st.email) opt.hint = st.email;
       try {
         tokenClient.requestAccessToken(opt);
@@ -405,8 +414,27 @@ const Sync = (() => {
       return gfetch(url, init, false);
     }
     if (!res.ok) {
-      const e = new Error("Drive error " + res.status);
+      let info = null;
+      try {
+        info = (await res.json()).error || null;
+      } catch (e) {}
+      const reason = info && info.errors && info.errors[0] ? info.errors[0].reason : "";
+      const raw = info && info.message ? info.message : "";
+      let msg = "Drive error " + res.status;
+      if (res.status === 403) {
+        if (/accessNotConfigured|SERVICE_DISABLED|has not been used|is disabled/i.test(reason + " " + raw)) msg = "Google Drive API is not enabled for this client ID's project. In Google Cloud, open APIs & Services, Library, enable Google Drive API in the SAME project, wait a minute, then Sync now.";
+        else if (/insufficient|scope/i.test(reason + " " + raw)) {
+          msg = "Drive permission was not granted. Tap Sign in again and tick the box that lets HSK Hub store its data in your Google Drive.";
+          scopeMissing = true;
+        }
+        else if (/rateLimit|userRateLimit|quota/i.test(reason + " " + raw)) msg = "Google is rate limiting requests. Sync will retry shortly.";
+        else msg = "Drive refused access (403). " + (raw || reason || "Check that the Drive API is enabled and the permission was granted.");
+        e403 = true;
+      } else if (res.status === 401) msg = "Google sign-in expired. Sign in again.";
+      else if (raw) msg += ": " + raw;
+      const e = new Error(msg);
       e.status = res.status;
+      e.reason = reason;
       throw e;
     }
     return res;
@@ -573,6 +601,17 @@ const Sync = (() => {
         return true;
       } catch (e) {
         const offline = navigator.onLine === false || e instanceof TypeError;
+        const fatal = e.status === 403 && !/rate limiting/.test(e.message);
+        if (fatal) {
+          token = null;
+          if (scopeMissing) {
+            scopeMissing = false;
+            needAuth = true;
+            setStatus("auth", e.message);
+            armGesture();
+          } else setStatus("error", e.message);
+          return false;
+        }
         retryMs = Math.min(300000, (retryMs || 15000) * 2);
         setStatus(offline ? "offline" : "error", offline ? "" : e.message || "Sync failed");
         clearTimeout(timer);
@@ -648,7 +687,9 @@ const Sync = (() => {
       toast("Connected to Google. Syncing…");
       await run("connect");
     } catch (e) {
-      setStatus(st.on ? "error" : "off", e.message === "popup_closed" ? "Sign-in was closed" : e.message || "Sign-in failed");
+      const msg = e.message === "popup_closed" || e.message === "popup_failed_to_open" ? "The Google sign-in window was closed or blocked. Allow pop-ups for this site and try again." : e.message || "Sign-in failed";
+      setStatus(st.on ? "error" : "off", msg);
+      toast(msg);
     }
   }
   async function disconnect() {

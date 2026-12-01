@@ -1,5 +1,5 @@
 "use strict";
-const APP_VERSION = "afc3d77488";
+const APP_VERSION = "2847b6cbd2";
 const ASK_KEY = "hsk_hub_install_asked";
 const PWA = { reg: null, deferred: null, timer: null, reloading: false, updating: false };
 
