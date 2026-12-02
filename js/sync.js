@@ -16,7 +16,8 @@ const Sync = (() => {
   const TOK_KEY = "hsk_hub_tok";
   const SILENT_KEY = "hsk_hub_silent_t";
   const RD_KEY = "hsk_hub_oauth_state";
-  const isStandalone = () => (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) || window.navigator.standalone === true;
+  const launchedPwa = /[?&]source=pwa/.test(location.search);
+  const isStandalone = () => launchedPwa || (window.matchMedia && (window.matchMedia("(display-mode: standalone)").matches || window.matchMedia("(display-mode: fullscreen)").matches || window.matchMedia("(display-mode: minimal-ui)").matches)) || window.navigator.standalone === true || /^android-app:/.test(document.referrer);
   const redirectUri = () => location.origin + location.pathname.replace(/index\.html$/, "");
   function takeRedirectResult() {
     const h = location.hash || "";
@@ -435,7 +436,7 @@ const Sync = (() => {
       }
     });
   }
-  const useRedirect = () => st.mode === "redirect" || (st.mode !== "popup" && isStandalone());
+  const useRedirect = () => isStandalone() || st.mode === "redirect";
   function startRedirect(silent) {
     const cid = clientId();
     if (!cid) throw new Error("Add your Google client ID first");
@@ -461,7 +462,15 @@ const Sync = (() => {
       if (interactive) return startRedirect(false);
       throw new Error("needs_tap");
     }
-    return requestToken(interactive);
+    return requestToken(interactive).catch(e => {
+      if (interactive && /popup_failed_to_open|popup_closed|popup_failed/.test(e.message || "")) {
+        dbg("popup-fallback", e.message);
+        st.mode = "redirect";
+        saveState();
+        return startRedirect(false);
+      }
+      throw e;
+    });
   }
 
   async function gfetch(url, init, again = true) {
@@ -920,7 +929,7 @@ const Sync = (() => {
       if (!cid) {
         body += `<div class="setting"><div><b>Google client ID</b><span class="d">Create a free OAuth client (Web application) in Google Cloud, add this site's address as an authorized JavaScript origin, then paste the client ID.</span></div></div><div class="row"><input class="input grow" id="sync-cid" placeholder="123456789-abc.apps.googleusercontent.com" aria-label="Google client ID" autocomplete="off" spellcheck="false"><button class="btn primary" data-act="sync-save-cid">Save</button></div>`;
       } else {
-        body += `<div class="row mt"><button class="btn primary" data-act="sync-connect">${ico("globe")}Sign in with Google</button><button class="btn" data-act="sync-mode" data-m="${useRedirect() ? "popup" : "redirect"}">${useRedirect() ? "Try pop-up sign-in" : "Use full-page sign-in"}</button>${store.get(CID_KEY, "") ? `<button class="btn ghost" data-act="sync-clear-cid">Change client ID</button>` : ""}</div>`;
+        body += `<div class="row mt"><button class="btn primary" data-act="sync-connect">${ico("globe")}Sign in with Google</button>${isStandalone() ? "" : `<button class="btn" data-act="sync-mode" data-m="${st.mode === "redirect" ? "popup" : "redirect"}">${st.mode === "redirect" ? "Use pop-up sign-in" : "Use full-page sign-in"}</button>`}${store.get(CID_KEY, "") ? `<button class="btn ghost" data-act="sync-clear-cid">Change client ID</button>` : ""}</div>`;
       }
       if (cid) body += `<p class="small muted mt-s">Sign-in opens Google in this window and returns here. In Google Cloud, add this exact address under Authorized redirect URIs:</p><p class="small"><code>${esc(redirectUri())}</code></p>`;
       if (st.err) body += `<p class="small mt-s" style="color:var(--seal)">${esc(st.err)}</p>`;
