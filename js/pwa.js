@@ -1,5 +1,5 @@
 "use strict";
-const APP_VERSION = "7a7d122625";
+const APP_VERSION = "6d7af81280";
 const ASK_KEY = "hsk_hub_install_asked";
 const PWA = { reg: null, deferred: null, timer: null, reloading: false, updating: false };
 
@@ -98,12 +98,17 @@ DB.flush().finally(() => worker.postMessage({ type: "SKIP_WAITING" }));
 }
 });
 };
-if (reg.waiting && navigator.serviceWorker.controller) announce(reg.waiting);
+const apply = worker => {
+PWA.updating = true;
+DB.flush().finally(() => worker.postMessage({ type: "SKIP_WAITING" }));
+};
+const offer = worker => (performance.now() < 30000 ? apply(worker) : announce(worker));
+if (reg.waiting && navigator.serviceWorker.controller) offer(reg.waiting);
 reg.addEventListener("updatefound", () => {
 const w = reg.installing;
 if (!w) return;
 w.addEventListener("statechange", () => {
-if (w.state === "installed" && navigator.serviceWorker.controller) announce(w);
+if (w.state === "installed" && navigator.serviceWorker.controller) offer(w);
 });
 });
 }

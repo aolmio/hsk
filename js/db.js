@@ -10,6 +10,11 @@ const DB = (() => {
   let timer = 0;
   let chain = Promise.resolve();
   const api = { ok: false, onWrite: null };
+  let disabled = false;
+  api.disable = () => {
+    disabled = true;
+    api.ok = false;
+  };
   const req = r => new Promise((res, rej) => {
     r.onsuccess = () => res(r.result);
     r.onerror = () => rej(r.error);
@@ -31,6 +36,12 @@ const DB = (() => {
           if (!d.objectStoreNames.contains("kv")) d.createObjectStore("kv");
         };
         rq.onsuccess = () => {
+          if (disabled) {
+            try {
+              rq.result.close();
+            } catch (e) {}
+            return resolve(false);
+          }
           db = rq.result;
           db.onversionchange = () => db.close();
           api.ok = true;

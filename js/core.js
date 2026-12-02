@@ -145,9 +145,18 @@ changed("misc");
 };
 
 async function bootStorage() {
-const ok = await DB.open();
+const limit = ms => new Promise(resolve => setTimeout(() => resolve("timeout"), ms));
+const ok = await Promise.race([DB.open(), limit(5000)]);
+if (ok === "timeout") {
+DB.disable();
+return;
+}
 if (!ok) return;
-const data = await DB.loadAll();
+const data = await Promise.race([DB.loadAll(), limit(5000)]);
+if (data === "timeout") {
+DB.disable();
+return;
+}
 if (!data) return;
 const meta = data.kv.meta || {};
 if (!meta.migrated) {

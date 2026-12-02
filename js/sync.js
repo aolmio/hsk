@@ -31,7 +31,15 @@ const Sync = (() => {
     const scope = p.get("scope") || "";
     return { token: p.get("access_token"), exp: Date.now() + (Number(p.get("expires_in")) || 3600) * 1000 - 90000, scopeOk: !scope || scope.includes("drive.appdata"), silent: !!saved.silent };
   }
+  const dbg = (kind, detail) => {
+    try {
+      const o = store.get("hsk_hub_dbg", []);
+      o.unshift({ t: Date.now(), kind, detail: String(detail || "").slice(0, 160) });
+      store.set("hsk_hub_dbg", o.slice(0, 6));
+    } catch (e) {}
+  };
   const redirectResult = takeRedirectResult();
+  if (redirectResult) dbg(redirectResult.error ? "return-error" : "return-ok", redirectResult.error || (redirectResult.scopeOk ? "token received" : "token without drive scope"));
   let st = Object.assign({ on: false, auto: true, email: "", name: "", picture: "", last: 0, backupDay: "", err: "" }, store.get(STATE_KEY, {}));
   let tokenClient = null;
   let token = null;
@@ -397,36 +405,49 @@ const Sync = (() => {
       tokenClient.__cid = cid;
     }
     return new Promise((resolve, reject) => {
+      let to = 0;
+      if (!interactive) to = setTimeout(() => reject(new Error("timeout")), 12000);
+      const done = fn => v => {
+        clearTimeout(to);
+        fn(v);
+      };
+      const resolveT = done(resolve);
+      const rejectT = done(reject);
       tokenClient.callback = r => {
-        if (!r || r.error) return reject(new Error((r && (r.error_description || r.error)) || "Sign-in failed"));
+        if (!r || r.error) return rejectT(new Error((r && (r.error_description || r.error)) || "Sign-in failed"));
         try {
           if (window.google.accounts.oauth2.hasGrantedAllScopes && !window.google.accounts.oauth2.hasGrantedAllScopes(r, "https://www.googleapis.com/auth/drive.appdata")) {
-            const err = new Error("Drive permission was not granted. On the Google screen, tick the box that lets HSK Hub see and manage its own configuration data in your Google Drive, then continue.");
+            const err = new Error("Drive permission was not granted. Sign in again and allow HSK Hub to store its data in your Google Drive.");
             err.code = "scope";
-            return reject(err);
+            return rejectT(err);
           }
         } catch (e) {}
         token = { v: r.access_token, exp: Date.now() + (num(r.expires_in, 3600) - 90) * 1000 };
-        resolve(token.v);
+        resolveT(token.v);
       };
-      tokenClient.error_callback = e => reject(new Error(e && e.type ? e.type : "popup_failed"));
-      const opt = { prompt: interactive ? "select_account" : "", include_granted_scopes: false };
+      tokenClient.error_callback = e => rejectT(new Error(e && e.type ? e.type : "popup_failed"));
+      const opt = { prompt: interactive ? (st.fixConsent ? "consent" : "") : "none" };
       if (st.email) opt.hint = st.email;
       try {
         tokenClient.requestAccessToken(opt);
       } catch (e) {
-        reject(e);
+        rejectT(e);
       }
     });
   }
-  const useRedirect = () => st.mode !== "popup";
+  const useRedirect = () => st.mode === "redirect" || (st.mode !== "popup" && isStandalone());
   function startRedirect(silent) {
     const cid = clientId();
     if (!cid) throw new Error("Add your Google client ID first");
     const state = Math.random().toString(36).slice(2) + Date.now().toString(36);
     store.set(RD_KEY, { state, silent: !!silent, route: location.hash, t: Date.now() });
-    const q = new URLSearchParams({ client_id: cid, redirect_uri: redirectUri(), response_type: "token", scope: SCOPE, state, include_granted_scopes: "true", prompt: silent ? "none" : st.fixConsent ? "select_account consent" : "select_account" });
-    DB.flush().finally(() => location.assign("https://accounts.google.com/o/oauth2/v2/auth?" + q.toString()));
+    const q = new URLSearchParams({ client_id: cid, redirect_uri: redirectUri(), response_type: "token", scope: SCOPE, state, include_granted_scopes: "true" });
+    if (silent) q.set("prompt", "none");
+    else if (st.fixConsent) q.set("prompt", "consent");
+    store.set(SILENT_KEY, Date.now());
+    dbg(silent ? "silent-start" : "signin-start", redirectUri());
+    const go = () => location.assign("https://accounts.google.com/o/oauth2/v2/auth?" + q.toString());
+    Promise.race([DB.flush(), new Promise(r => setTimeout(r, 400))]).then(go, go);
     return new Promise(() => {});
   }
   async function getToken(interactive) {
@@ -438,11 +459,7 @@ const Sync = (() => {
         return token.v;
       }
       if (interactive) return startRedirect(false);
-      if (st.on && Date.now() - store.get(SILENT_KEY, 0) > 600000) {
-        store.set(SILENT_KEY, Date.now());
-        return startRedirect(true);
-      }
-      throw new Error("Sign-in needed");
+      throw new Error("needs_tap");
     }
     return requestToken(interactive);
   }
@@ -467,7 +484,7 @@ const Sync = (() => {
       if (res.status === 403) {
         if (/accessNotConfigured|SERVICE_DISABLED|has not been used|is disabled/i.test(reason + " " + raw)) msg = "Google Drive API is not enabled for this client ID's project. In Google Cloud, open APIs & Services, Library, enable Google Drive API in the SAME project, wait a minute, then Sync now.";
         else if (/insufficient|scope/i.test(reason + " " + raw)) {
-          msg = "Drive permission was not granted. Tap Sign in again and tick the box that lets HSK Hub store its data in your Google Drive.";
+          msg = "Drive permission was not granted. Tap Sign in again and allow HSK Hub to store its data in your Google Drive.";
           scopeMissing = true;
         }
         else if (/rateLimit|userRateLimit|quota/i.test(reason + " " + raw)) msg = "Google is rate limiting requests. Sync will retry shortly.";
@@ -600,7 +617,7 @@ const Sync = (() => {
           await getToken(false);
         } catch (e) {
           needAuth = true;
-          setStatus("auth", "Sign-in needed to continue syncing");
+          setStatus("auth", "");
           armGesture();
           return false;
         }
@@ -674,6 +691,7 @@ const Sync = (() => {
   function armGesture() {
     if (armed) return;
     armed = true;
+    if (useRedirect()) return;
     document.addEventListener(
       "click",
       () => {
@@ -734,6 +752,7 @@ const Sync = (() => {
       await run("connect");
     } catch (e) {
       const msg = e.message === "popup_closed" || e.message === "popup_failed_to_open" ? "The Google sign-in window was closed or blocked. Allow pop-ups for this site and try again." : e.message || "Sign-in failed";
+      dbg("popup-error", e.message);
       setStatus(st.on ? "error" : "off", msg);
       toast(msg);
     }
@@ -908,13 +927,16 @@ const Sync = (() => {
     } else {
       const label = { idle: "Up to date", syncing: "Syncing…", error: "Sync failed, retrying", offline: "Waiting for connection", auth: "Sign in again to resume", off: "" }[status] || "";
       body = `<div class="setting"><div style="display:flex;gap:.7rem;align-items:center">${st.picture ? `<img src="${esc(st.picture)}" alt="" width="36" height="36" style="border-radius:50%" referrerpolicy="no-referrer">` : ""}<div><b>${esc(st.name || st.email || "Google account")}</b><span class="d">${esc(st.email)}</span></div></div><span class="chip ${status === "idle" ? "jade" : ""}">${esc(label)}</span></div>
+${status === "auth" || needAuth ? `<div class="setting"><div><b>Sign-in needed</b><span class="d">Your Google sign-in expired. Tap to continue syncing.</span></div><button class="btn primary" data-act="sync-reauth">Sign in again</button></div>` : ""}
 <div class="setting"><div><b>Last sync</b><span class="d">${esc(ago(st.last))}${st.err ? ` · ${esc(st.err)}` : ""}</span></div><button class="btn" data-act="sync-now" ${status === "syncing" ? "disabled" : ""}>${ico("repeat")}Sync now</button></div>
 <div class="setting"><div><b>Automatic sync</b><span class="d">Sync a few seconds after changes, when you return to the app and every few minutes.</span></div><label class="switch"><input type="checkbox" data-act="sync-auto" ${st.auto ? "checked" : ""} aria-label="Automatic sync"><span></span></label></div>
 <div class="setting"><div><b>Backups</b><span class="d">A daily copy is kept in Drive (last ${KEEP_REMOTE_BACKUPS}) and on this device (last ${KEEP_LOCAL_SNAPSHOTS}).</span></div><div class="row"><button class="btn" data-act="sync-backup-now">Back up now</button><button class="btn" data-act="sync-list">Show backups</button></div></div>
 <div id="sync-backups">${backupsHTML()}</div>
 <div class="row mt"><button class="btn" data-act="sync-disconnect">Sign out</button><button class="btn danger" data-act="sync-delete-cloud">Delete cloud data</button></div>`;
     }
-    box.innerHTML = `<h2 class="sec">Google sync &amp; backup</h2>${body}`;
+    const log = store.get("hsk_hub_dbg", []);
+    const diag = `<details class="mt"><summary class="small muted">Sign-in details</summary><p class="small muted">Method: ${useRedirect() ? "full page" : "pop-up"} · Installed app: ${isStandalone() ? "yes" : "no"} · Version: ${typeof APP_VERSION !== "undefined" ? APP_VERSION : "?"}</p><p class="small muted">Return address: <code>${esc(redirectUri())}</code></p>${log.map(l => `<p class="tiny muted">${new Date(l.t).toLocaleTimeString()} · ${esc(l.kind)} · ${esc(l.detail)}</p>`).join("")}</details>`;
+    box.innerHTML = `<h2 class="sec">Google sync &amp; backup</h2>${body}${diag}`;
   }
   function backupsHTML() {
     const b = backupsCache;
@@ -1011,6 +1033,15 @@ const Sync = (() => {
     run("connect");
   }
 
+  A["sync-reauth"] = () => {
+    getToken(true).then(
+      () => {
+        needAuth = false;
+        run("regain");
+      },
+      e => toast(e.message || "Sign-in failed")
+    );
+  };
   A["sync-mode"] = el => {
     st.mode = el.dataset.m;
     saveState();
@@ -1021,6 +1052,14 @@ const Sync = (() => {
     HOOKS.change = () => api.touch();
     renderPill();
     if (redirectResult) STORAGE_READY.then(() => finishRedirect(redirectResult));
+    else
+      STORAGE_READY.then(() => {
+        if (!st.on || !useRedirect()) return;
+        const saved = store.get(TOK_KEY, null);
+        if (saved && saved.exp > Date.now()) return;
+        if (Date.now() - store.get(SILENT_KEY, 0) > 120000) startRedirect(true);
+        else setStatus("auth", "Tap Sign in to continue syncing");
+      });
     STORAGE_READY.then(() => {
       if (Object.keys(S.srs).length || S.deck.size) setTimeout(() => takeSnapshot(todayKey()).catch(() => {}), 6000);
       if (st.on) {
