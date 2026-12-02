@@ -13,6 +13,25 @@ const Sync = (() => {
   const KEEP_LOCAL_SNAPSHOTS = 5;
   const LOCAL_ONLY_SETTINGS = ["voiceURI"];
   const api = {};
+  const TOK_KEY = "hsk_hub_tok";
+  const SILENT_KEY = "hsk_hub_silent_t";
+  const RD_KEY = "hsk_hub_oauth_state";
+  const isStandalone = () => (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) || window.navigator.standalone === true;
+  const redirectUri = () => location.origin + location.pathname;
+  function takeRedirectResult() {
+    const h = location.hash || "";
+    if (!/(access_token|error)=/.test(h) || !/state=/.test(h)) return null;
+    const p = new URLSearchParams(h.replace(/^#\/?/, ""));
+    const saved = store.get(RD_KEY, null);
+    const back = saved && saved.route && !/(access_token|error)=/.test(saved.route) ? saved.route : "#/settings";
+    history.replaceState(null, "", location.pathname + location.search + (saved && saved.silent ? back : "#/settings"));
+    if (!saved || saved.state !== p.get("state")) return null;
+    store.remove(RD_KEY);
+    if (p.get("error")) return { error: p.get("error"), silent: !!saved.silent };
+    const scope = p.get("scope") || "";
+    return { token: p.get("access_token"), exp: Date.now() + (Number(p.get("expires_in")) || 3600) * 1000 - 90000, scopeOk: scope.includes("drive.appdata"), silent: !!saved.silent };
+  }
+  const redirectResult = takeRedirectResult();
   let st = Object.assign({ on: false, auto: true, email: "", name: "", picture: "", last: 0, backupDay: "", err: "" }, store.get(STATE_KEY, {}));
   let tokenClient = null;
   let token = null;
@@ -400,8 +419,32 @@ const Sync = (() => {
       }
     });
   }
+  const useRedirect = () => st.mode === "redirect" || (st.mode !== "popup" && isStandalone());
+  function startRedirect(silent) {
+    const cid = clientId();
+    if (!cid) throw new Error("Add your Google client ID first");
+    const state = Math.random().toString(36).slice(2) + Date.now().toString(36);
+    store.set(RD_KEY, { state, silent: !!silent, route: location.hash, t: Date.now() });
+    const q = new URLSearchParams({ client_id: cid, redirect_uri: redirectUri(), response_type: "token", scope: SCOPE, state, include_granted_scopes: "false", prompt: silent ? "none" : st.email ? "consent" : "select_account consent" });
+    if (st.email) q.set("login_hint", st.email);
+    DB.flush().finally(() => location.assign("https://accounts.google.com/o/oauth2/v2/auth?" + q.toString()));
+    return new Promise(() => {});
+  }
   async function getToken(interactive) {
     if (token && token.exp > Date.now()) return token.v;
+    if (useRedirect()) {
+      const saved = store.get(TOK_KEY, null);
+      if (saved && saved.exp > Date.now()) {
+        token = saved;
+        return token.v;
+      }
+      if (interactive) return startRedirect(false);
+      if (st.on && Date.now() - store.get(SILENT_KEY, 0) > 600000) {
+        store.set(SILENT_KEY, Date.now());
+        return startRedirect(true);
+      }
+      throw new Error("Sign-in needed");
+    }
     return requestToken(interactive);
   }
 
@@ -411,6 +454,7 @@ const Sync = (() => {
     const res = await fetch(url, Object.assign({}, init || {}, { headers }));
     if (res.status === 401 && again) {
       token = null;
+      store.remove(TOK_KEY);
       return gfetch(url, init, false);
     }
     if (!res.ok) {
@@ -695,12 +739,14 @@ const Sync = (() => {
   async function disconnect() {
     const tk = token && token.v;
     st.on = false;
+    st.mode = st.mode;
     st.email = "";
     st.name = "";
     st.picture = "";
     st.last = 0;
     saveState();
     token = null;
+    store.remove(TOK_KEY);
     needAuth = false;
     clearTimeout(timer);
     await DB.kvDelete("syncBase");
@@ -853,8 +899,9 @@ const Sync = (() => {
       if (!cid) {
         body += `<div class="setting"><div><b>Google client ID</b><span class="d">Create a free OAuth client (Web application) in Google Cloud, add this site's address as an authorized JavaScript origin, then paste the client ID.</span></div></div><div class="row"><input class="input grow" id="sync-cid" placeholder="123456789-abc.apps.googleusercontent.com" aria-label="Google client ID" autocomplete="off" spellcheck="false"><button class="btn primary" data-act="sync-save-cid">Save</button></div>`;
       } else {
-        body += `<div class="row mt"><button class="btn primary" data-act="sync-connect">${ico("globe")}Sign in with Google</button>${store.get(CID_KEY, "") ? `<button class="btn ghost" data-act="sync-clear-cid">Change client ID</button>` : ""}</div>`;
+        body += `<div class="row mt"><button class="btn primary" data-act="sync-connect">${ico("globe")}Sign in with Google</button><button class="btn" data-act="sync-mode" data-m="${useRedirect() ? "popup" : "redirect"}">${useRedirect() ? "Use pop-up sign-in" : "Use full-page sign-in"}</button>${store.get(CID_KEY, "") ? `<button class="btn ghost" data-act="sync-clear-cid">Change client ID</button>` : ""}</div>`;
       }
+      if (cid && useRedirect()) body += `<p class="small muted mt-s">Full-page sign-in is on (used by the installed app). In Google Cloud, add this exact address under Authorized redirect URIs:</p><p class="small"><code>${esc(redirectUri())}</code></p>`;
       if (st.err) body += `<p class="small mt-s" style="color:var(--seal)">${esc(st.err)}</p>`;
     } else {
       const label = { idle: "Up to date", syncing: "Syncing…", error: "Sync failed, retrying", offline: "Waiting for connection", auth: "Sign in again to resume", off: "" }[status] || "";
@@ -917,13 +964,59 @@ const Sync = (() => {
   api.merge = mergeData;
   api.normalize = normalize;
   api.snapshot = snapshot;
+  api.redirectUri = redirectUri;
   api.state = () => Object.assign({ status }, st);
   api.takeSnapshot = takeSnapshot;
   api.adopt = adopt;
 
+  async function finishRedirect(r) {
+    if (r.error) {
+      if (r.silent) {
+        needAuth = true;
+        if (st.on) setStatus("auth", "Sign in again to resume syncing");
+      } else {
+        const msg = r.error === "access_denied" ? "Sign-in was cancelled or this Google account is not allowed. If the app is in Testing mode, add your account under Test users." : r.error === "redirect_uri_mismatch" ? "Add " + redirectUri() + " under Authorized redirect URIs for your client ID." : "Google sign-in failed: " + r.error;
+        setStatus(st.on ? "error" : "off", msg);
+        toast(msg);
+      }
+      return;
+    }
+    if (!r.scopeOk) {
+      const msg = "Drive permission was not granted. Sign in again and tick the box that lets HSK Hub store its data in your Google Drive.";
+      setStatus(st.on ? "error" : "off", msg);
+      toast(msg);
+      return;
+    }
+    token = { v: r.token, exp: r.exp };
+    store.set(TOK_KEY, token);
+    if (r.silent && st.on) {
+      run("resume");
+      return;
+    }
+    const u = await fetchUser(token.v);
+    const prev = st.email;
+    st.on = true;
+    st.email = u.email || st.email || "";
+    st.name = u.name || "";
+    st.picture = u.picture || "";
+    st.err = "";
+    if (prev && prev !== st.email) await DB.kvDelete("syncBase");
+    saveState();
+    await takeSnapshot("pre-connect");
+    toast("Connected to Google. Syncing…");
+    run("connect");
+  }
+
+  A["sync-mode"] = el => {
+    st.mode = el.dataset.m;
+    saveState();
+    render();
+  };
+
   api.init = () => {
     HOOKS.change = () => api.touch();
     renderPill();
+    if (redirectResult) STORAGE_READY.then(() => finishRedirect(redirectResult));
     STORAGE_READY.then(() => {
       if (Object.keys(S.srs).length || S.deck.size) setTimeout(() => takeSnapshot(todayKey()).catch(() => {}), 6000);
       if (st.on) {
