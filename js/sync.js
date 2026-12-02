@@ -19,7 +19,54 @@ const Sync = (() => {
   const launchedPwa = /[?&]source=pwa/.test(location.search);
   const isStandalone = () => launchedPwa || (window.matchMedia && (window.matchMedia("(display-mode: standalone)").matches || window.matchMedia("(display-mode: fullscreen)").matches || window.matchMedia("(display-mode: minimal-ui)").matches)) || window.navigator.standalone === true || /^android-app:/.test(document.referrer);
   const redirectUri = () => location.origin + location.pathname.replace(/index\.html$/, "");
+  const RT_KEY = "hsk_hub_rt";
+  const WORKER_KEY = "hsk_hub_worker";
+  const workerUrl = () => {
+    const own = store.get(WORKER_KEY, "");
+    const cfg = window.HSK_CONFIG && window.HSK_CONFIG.authWorkerUrl ? window.HSK_CONFIG.authWorkerUrl : "";
+    return String(own || cfg || "").trim().replace(/\/+$/, "");
+  };
+  const persistent = () => !!workerUrl();
+  const b64url = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  const makeVerifier = () => b64url(crypto.getRandomValues(new Uint8Array(48)));
+  const makeChallenge = async v => b64url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(v)));
+  async function workerCall(path, body) {
+    let res;
+    try {
+      res = await fetch(workerUrl() + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    } catch (e) {
+      throw new TypeError("Could not reach the sign-in helper");
+    }
+    let data = {};
+    try {
+      data = await res.json();
+    } catch (e) {
+      data = {};
+    }
+    if (!res.ok) {
+      const err = new Error(data.error_description || data.error || "Sign-in helper error " + res.status);
+      err.code = data.error || "";
+      err.status = res.status;
+      throw err;
+    }
+    return data;
+  }
+  function takeCodeResult() {
+    const sp = new URLSearchParams(location.search);
+    if (!sp.get("state") || !(sp.get("code") || sp.get("error"))) return null;
+    const saved = store.get(RD_KEY, null);
+    const u = new URL(location.href);
+    ["code", "state", "scope", "authuser", "prompt", "hd", "error", "error_description"].forEach(k => u.searchParams.delete(k));
+    const back = saved && saved.route && !/(access_token|error)=/.test(saved.route) ? saved.route : "#/settings";
+    history.replaceState(null, "", u.pathname + u.search + (saved && saved.silent ? back : "#/settings"));
+    if (!saved || saved.state !== sp.get("state")) return null;
+    store.remove(RD_KEY);
+    if (sp.get("error")) return { error: sp.get("error"), silent: !!saved.silent };
+    return { code: sp.get("code"), verifier: saved.verifier, redirectUri: saved.ru || redirectUri(), silent: !!saved.silent };
+  }
   function takeRedirectResult() {
+    const byCode = takeCodeResult();
+    if (byCode) return byCode;
     const h = location.hash || "";
     if (!/(access_token|error)=/.test(h) || !/state=/.test(h)) return null;
     const p = new URLSearchParams(h.replace(/^#\/?/, ""));
@@ -40,7 +87,7 @@ const Sync = (() => {
     } catch (e) {}
   };
   const redirectResult = takeRedirectResult();
-  if (redirectResult) dbg(redirectResult.error ? "return-error" : "return-ok", redirectResult.error || (redirectResult.scopeOk ? "token received" : "token without drive scope"));
+  if (redirectResult) dbg(redirectResult.error ? "return-error" : "return-ok", redirectResult.error || (redirectResult.code ? "authorization code received" : redirectResult.scopeOk ? "token received" : "token without drive scope"));
   let st = Object.assign({ on: false, auto: true, email: "", name: "", picture: "", last: 0, backupDay: "", err: "" }, store.get(STATE_KEY, {}));
   let tokenClient = null;
   let token = null;
@@ -436,8 +483,49 @@ const Sync = (() => {
       }
     });
   }
-  const useRedirect = () => isStandalone() || st.mode === "redirect";
+  const useRedirect = () => persistent() || isStandalone() || st.mode === "redirect";
+  function startCodeRedirect() {
+    const cid = clientId();
+    if (!cid) throw new Error("Add your Google client ID first");
+    const state = Math.random().toString(36).slice(2) + Date.now().toString(36);
+    const verifier = makeVerifier();
+    makeChallenge(verifier).then(challenge => {
+      store.set(RD_KEY, { state, verifier, ru: redirectUri(), silent: false, route: location.hash, t: Date.now() });
+      const q = new URLSearchParams({ client_id: cid, redirect_uri: redirectUri(), response_type: "code", scope: SCOPE, state, access_type: "offline", prompt: "consent", include_granted_scopes: "true", code_challenge: challenge, code_challenge_method: "S256" });
+      dbg("signin-start", "stay-signed-in " + redirectUri());
+      const go = () => location.assign("https://accounts.google.com/o/oauth2/v2/auth?" + q.toString());
+      Promise.race([DB.flush(), new Promise(r => setTimeout(r, 400))]).then(go, go);
+    });
+    return new Promise(() => {});
+  }
+  let refreshing = null;
+  function refreshAccess() {
+    if (refreshing) return refreshing;
+    const rt = store.get(RT_KEY, "");
+    refreshing = workerCall("/refresh", { refresh_token: rt })
+      .then(d => {
+        token = { v: d.access_token, exp: Date.now() + (Number(d.expires_in) || 3600) * 1000 - 90000 };
+        store.set(TOK_KEY, token);
+        dbg("refresh-ok", "access token renewed");
+        return token.v;
+      })
+      .catch(e => {
+        if (e.code === "invalid_grant") {
+          store.remove(RT_KEY);
+          store.remove(TOK_KEY);
+          dbg("refresh-revoked", "sign in again");
+          throw new Error("needs_tap");
+        }
+        dbg("refresh-failed", e.message);
+        throw e;
+      })
+      .finally(() => {
+        refreshing = null;
+      });
+    return refreshing;
+  }
   function startRedirect(silent) {
+    if (persistent() && !silent) return startCodeRedirect();
     const cid = clientId();
     if (!cid) throw new Error("Add your Google client ID first");
     const state = Math.random().toString(36).slice(2) + Date.now().toString(36);
@@ -459,6 +547,7 @@ const Sync = (() => {
         token = saved;
         return token.v;
       }
+      if (persistent() && store.get(RT_KEY, "")) return refreshAccess();
       if (interactive) return startRedirect(false);
       throw new Error("needs_tap");
     }
@@ -625,6 +714,7 @@ const Sync = (() => {
         try {
           await getToken(false);
         } catch (e) {
+          if (e instanceof TypeError) throw e;
           needAuth = true;
           setStatus("auth", "");
           armGesture();
@@ -768,6 +858,9 @@ const Sync = (() => {
   }
   async function disconnect() {
     const tk = token && token.v;
+    const rt = store.get(RT_KEY, "");
+    if (rt && persistent()) workerCall("/revoke", { token: rt }).catch(() => {});
+    store.remove(RT_KEY);
     st.on = false;
     st.mode = st.mode;
     st.email = "";
@@ -931,12 +1024,14 @@ const Sync = (() => {
       } else {
         body += `<div class="row mt"><button class="btn primary" data-act="sync-connect">${ico("globe")}Sign in with Google</button>${isStandalone() ? "" : `<button class="btn" data-act="sync-mode" data-m="${st.mode === "redirect" ? "popup" : "redirect"}">${st.mode === "redirect" ? "Use pop-up sign-in" : "Use full-page sign-in"}</button>`}${store.get(CID_KEY, "") ? `<button class="btn ghost" data-act="sync-clear-cid">Change client ID</button>` : ""}</div>`;
       }
+      if (cid && !persistent()) body += `<div class="setting"><div><b>Stay-signed-in helper (optional)</b><span class="d">Paste your Cloudflare Worker address so Google sign-in lasts instead of expiring hourly.</span></div></div><div class="row"><input class="input grow" id="sync-worker" placeholder="https://hsk-hub-auth.yourname.workers.dev" aria-label="Sign-in helper address" autocomplete="off" spellcheck="false"><button class="btn" data-act="sync-save-worker">Save</button></div>`;
+      if (cid && persistent() && store.get(WORKER_KEY, "")) body += `<p class="small muted mt-s">Stay-signed-in helper is on. <button class="btn sm ghost" data-act="sync-clear-worker">Remove</button></p>`;
       if (cid) body += `<p class="small muted mt-s">Sign-in opens Google in this window and returns here. In Google Cloud, add this exact address under Authorized redirect URIs:</p><p class="small"><code>${esc(redirectUri())}</code></p>`;
       if (st.err) body += `<p class="small mt-s" style="color:var(--seal)">${esc(st.err)}</p>`;
     } else {
       const label = { idle: "Up to date", syncing: "Syncing…", error: "Sync failed, retrying", offline: "Waiting for connection", auth: "Sign in again to resume", off: "" }[status] || "";
       body = `<div class="setting"><div style="display:flex;gap:.7rem;align-items:center">${st.picture ? `<img src="${esc(st.picture)}" alt="" width="36" height="36" style="border-radius:50%" referrerpolicy="no-referrer">` : ""}<div><b>${esc(st.name || st.email || "Google account")}</b><span class="d">${esc(st.email)}</span></div></div><span class="chip ${status === "idle" ? "jade" : ""}">${esc(label)}</span></div>
-${status === "auth" || needAuth ? `<div class="setting"><div><b>Sign-in needed</b><span class="d">Your Google sign-in expired. Tap to continue syncing.</span></div><button class="btn primary" data-act="sync-reauth">Sign in again</button></div>` : ""}
+${persistent() && !store.get(RT_KEY, "") && !(status === "auth" || needAuth) ? `<div class="setting"><div><b>Stay signed in</b><span class="d">Sign in once more on this device to keep syncing without hourly sign-ins.</span></div><button class="btn primary" data-act="sync-reauth">Sign in</button></div>` : ""}${status === "auth" || needAuth ? `<div class="setting"><div><b>Sign-in needed</b><span class="d">Your Google sign-in expired. Tap to continue syncing.</span></div><button class="btn primary" data-act="sync-reauth">Sign in again</button></div>` : ""}
 <div class="setting"><div><b>Last sync</b><span class="d">${esc(ago(st.last))}${st.err ? ` · ${esc(st.err)}` : ""}</span></div><button class="btn" data-act="sync-now" ${status === "syncing" ? "disabled" : ""}>${ico("repeat")}Sync now</button></div>
 <div class="setting"><div><b>Automatic sync</b><span class="d">Sync a few seconds after changes, when you return to the app and every few minutes.</span></div><label class="switch"><input type="checkbox" data-act="sync-auto" ${st.auto ? "checked" : ""} aria-label="Automatic sync"><span></span></label></div>
 <div class="setting"><div><b>Backups</b><span class="d">A daily copy is kept in Drive (last ${KEEP_REMOTE_BACKUPS}) and on this device (last ${KEEP_LOCAL_SNAPSHOTS}).</span></div><div class="row"><button class="btn" data-act="sync-backup-now">Back up now</button><button class="btn" data-act="sync-list">Show backups</button></div></div>
@@ -944,7 +1039,7 @@ ${status === "auth" || needAuth ? `<div class="setting"><div><b>Sign-in needed</
 <div class="row mt"><button class="btn" data-act="sync-disconnect">Sign out</button><button class="btn danger" data-act="sync-delete-cloud">Delete cloud data</button></div>`;
     }
     const log = store.get("hsk_hub_dbg", []);
-    const diag = `<details class="mt"><summary class="small muted">Sign-in details</summary><p class="small muted">Method: ${useRedirect() ? "full page" : "pop-up"} · Installed app: ${isStandalone() ? "yes" : "no"} · Version: ${typeof APP_VERSION !== "undefined" ? APP_VERSION : "?"}</p><p class="small muted">Return address: <code>${esc(redirectUri())}</code></p>${log.map(l => `<p class="tiny muted">${new Date(l.t).toLocaleTimeString()} · ${esc(l.kind)} · ${esc(l.detail)}</p>`).join("")}</details>`;
+    const diag = `<details class="mt"><summary class="small muted">Sign-in details</summary><p class="small muted">Stays signed in: ${persistent() ? (store.get(RT_KEY, "") ? "yes" : "helper set, sign in again") : "no helper"} · Method: ${useRedirect() ? "full page" : "pop-up"} · Installed app: ${isStandalone() ? "yes" : "no"} · Version: ${typeof APP_VERSION !== "undefined" ? APP_VERSION : "?"}</p><p class="small muted">Return address: <code>${esc(redirectUri())}</code></p>${log.map(l => `<p class="tiny muted">${new Date(l.t).toLocaleTimeString()} · ${esc(l.kind)} · ${esc(l.detail)}</p>`).join("")}</details>`;
     box.innerHTML = `<h2 class="sec">Google sync &amp; backup</h2>${body}${diag}`;
   }
   function backupsHTML() {
@@ -962,6 +1057,17 @@ ${status === "auth" || needAuth ? `<div class="setting"><div><b>Sign-in needed</
     if (!/^[\w.-]+\.apps\.googleusercontent\.com$/.test(v.trim())) return toast("That does not look like a Google client ID");
     store.set(CID_KEY, v.trim());
     tokenClient = null;
+    render();
+  };
+  A["sync-save-worker"] = () => {
+    const v = (($("#sync-worker") || {}).value || "").trim().replace(/\/+$/, "");
+    if (!/^https:\/\/[\w.-]+(:\d+)?$/.test(v)) return toast("Enter the Worker address, starting with https://");
+    store.set(WORKER_KEY, v);
+    render();
+  };
+  A["sync-clear-worker"] = () => {
+    store.remove(WORKER_KEY);
+    store.remove(RT_KEY);
     render();
   };
   A["sync-clear-cid"] = () => {
@@ -1003,6 +1109,21 @@ ${status === "auth" || needAuth ? `<div class="setting"><div><b>Sign-in needed</
   api.adopt = adopt;
 
   async function finishRedirect(r) {
+    if (r.code) {
+      try {
+        const d = await workerCall("/token", { code: r.code, code_verifier: r.verifier, redirect_uri: r.redirectUri });
+        if (d.refresh_token) store.set(RT_KEY, d.refresh_token);
+        else dbg("no-refresh-token", "Google did not return a long-lived sign-in");
+        r = { token: d.access_token, exp: Date.now() + (Number(d.expires_in) || 3600) * 1000 - 90000, scopeOk: !d.scope || d.scope.includes("drive.appdata"), silent: r.silent };
+        if (!d.refresh_token) toast("Signed in, but Google did not issue a long-lived sign-in. Remove HSK Hub at myaccount.google.com/permissions and sign in again.");
+      } catch (e) {
+        dbg("exchange-failed", e.message);
+        const msg = "Could not finish sign-in: " + (e.message || "helper error");
+        setStatus(st.on ? "error" : "off", msg);
+        toast(msg);
+        return;
+      }
+    }
     if (r.error) {
       if (r.silent) {
         needAuth = true;
@@ -1066,6 +1187,10 @@ ${status === "auth" || needAuth ? `<div class="setting"><div><b>Sign-in needed</
         if (!st.on || !useRedirect()) return;
         const saved = store.get(TOK_KEY, null);
         if (saved && saved.exp > Date.now()) return;
+        if (persistent()) {
+          if (!store.get(RT_KEY, "")) setStatus("auth", "Sign in once more to stay signed in");
+          return;
+        }
         if (Date.now() - store.get(SILENT_KEY, 0) > 120000) startRedirect(true);
         else setStatus("auth", "Tap Sign in to continue syncing");
       });
