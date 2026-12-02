@@ -1,6 +1,6 @@
 "use strict";
 const Sync = (() => {
-  const SCOPE = "https://www.googleapis.com/auth/drive.appdata openid email profile";
+  const SCOPE = "https://www.googleapis.com/auth/drive.appdata";
   const MAIN = "hsk-hub-sync.json";
   const BK = "hsk-hub-backup-";
   const STATE_KEY = "hsk_hub_sync";
@@ -17,7 +17,7 @@ const Sync = (() => {
   const SILENT_KEY = "hsk_hub_silent_t";
   const RD_KEY = "hsk_hub_oauth_state";
   const isStandalone = () => (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) || window.navigator.standalone === true;
-  const redirectUri = () => location.origin + location.pathname;
+  const redirectUri = () => location.origin + location.pathname.replace(/index\.html$/, "");
   function takeRedirectResult() {
     const h = location.hash || "";
     if (!/(access_token|error)=/.test(h) || !/state=/.test(h)) return null;
@@ -29,7 +29,7 @@ const Sync = (() => {
     store.remove(RD_KEY);
     if (p.get("error")) return { error: p.get("error"), silent: !!saved.silent };
     const scope = p.get("scope") || "";
-    return { token: p.get("access_token"), exp: Date.now() + (Number(p.get("expires_in")) || 3600) * 1000 - 90000, scopeOk: scope.includes("drive.appdata"), silent: !!saved.silent };
+    return { token: p.get("access_token"), exp: Date.now() + (Number(p.get("expires_in")) || 3600) * 1000 - 90000, scopeOk: !scope || scope.includes("drive.appdata"), silent: !!saved.silent };
   }
   const redirectResult = takeRedirectResult();
   let st = Object.assign({ on: false, auto: true, email: "", name: "", picture: "", last: 0, backupDay: "", err: "" }, store.get(STATE_KEY, {}));
@@ -410,7 +410,7 @@ const Sync = (() => {
         resolve(token.v);
       };
       tokenClient.error_callback = e => reject(new Error(e && e.type ? e.type : "popup_failed"));
-      const opt = { prompt: interactive ? (st.email ? "consent" : "select_account consent") : "", include_granted_scopes: false };
+      const opt = { prompt: interactive ? "select_account" : "", include_granted_scopes: false };
       if (st.email) opt.hint = st.email;
       try {
         tokenClient.requestAccessToken(opt);
@@ -419,14 +419,13 @@ const Sync = (() => {
       }
     });
   }
-  const useRedirect = () => st.mode === "redirect" || (st.mode !== "popup" && isStandalone());
+  const useRedirect = () => st.mode !== "popup";
   function startRedirect(silent) {
     const cid = clientId();
     if (!cid) throw new Error("Add your Google client ID first");
     const state = Math.random().toString(36).slice(2) + Date.now().toString(36);
     store.set(RD_KEY, { state, silent: !!silent, route: location.hash, t: Date.now() });
-    const q = new URLSearchParams({ client_id: cid, redirect_uri: redirectUri(), response_type: "token", scope: SCOPE, state, include_granted_scopes: "false", prompt: silent ? "none" : st.email ? "consent" : "select_account consent" });
-    if (st.email) q.set("login_hint", st.email);
+    const q = new URLSearchParams({ client_id: cid, redirect_uri: redirectUri(), response_type: "token", scope: SCOPE, state, include_granted_scopes: "true", prompt: silent ? "none" : st.fixConsent ? "select_account consent" : "select_account" });
     DB.flush().finally(() => location.assign("https://accounts.google.com/o/oauth2/v2/auth?" + q.toString()));
     return new Promise(() => {});
   }
@@ -704,8 +703,11 @@ const Sync = (() => {
 
   async function fetchUser(tk) {
     try {
-      const r = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", { headers: { Authorization: "Bearer " + tk } });
-      if (r.ok) return r.json();
+      const r = await fetch(`${API}/about?fields=user(emailAddress,displayName,photoLink)`, { headers: { Authorization: "Bearer " + tk } });
+      if (r.ok) {
+        const j = (await r.json()).user || {};
+        return { email: j.emailAddress || "", name: j.displayName || "", picture: j.photoLink || "" };
+      }
     } catch (e) {}
     return {};
   }
@@ -899,13 +901,13 @@ const Sync = (() => {
       if (!cid) {
         body += `<div class="setting"><div><b>Google client ID</b><span class="d">Create a free OAuth client (Web application) in Google Cloud, add this site's address as an authorized JavaScript origin, then paste the client ID.</span></div></div><div class="row"><input class="input grow" id="sync-cid" placeholder="123456789-abc.apps.googleusercontent.com" aria-label="Google client ID" autocomplete="off" spellcheck="false"><button class="btn primary" data-act="sync-save-cid">Save</button></div>`;
       } else {
-        body += `<div class="row mt"><button class="btn primary" data-act="sync-connect">${ico("globe")}Sign in with Google</button><button class="btn" data-act="sync-mode" data-m="${useRedirect() ? "popup" : "redirect"}">${useRedirect() ? "Use pop-up sign-in" : "Use full-page sign-in"}</button>${store.get(CID_KEY, "") ? `<button class="btn ghost" data-act="sync-clear-cid">Change client ID</button>` : ""}</div>`;
+        body += `<div class="row mt"><button class="btn primary" data-act="sync-connect">${ico("globe")}Sign in with Google</button><button class="btn" data-act="sync-mode" data-m="${useRedirect() ? "popup" : "redirect"}">${useRedirect() ? "Try pop-up sign-in" : "Use full-page sign-in"}</button>${store.get(CID_KEY, "") ? `<button class="btn ghost" data-act="sync-clear-cid">Change client ID</button>` : ""}</div>`;
       }
-      if (cid && useRedirect()) body += `<p class="small muted mt-s">Full-page sign-in is on (used by the installed app). In Google Cloud, add this exact address under Authorized redirect URIs:</p><p class="small"><code>${esc(redirectUri())}</code></p>`;
+      if (cid) body += `<p class="small muted mt-s">Sign-in opens Google in this window and returns here. In Google Cloud, add this exact address under Authorized redirect URIs:</p><p class="small"><code>${esc(redirectUri())}</code></p>`;
       if (st.err) body += `<p class="small mt-s" style="color:var(--seal)">${esc(st.err)}</p>`;
     } else {
       const label = { idle: "Up to date", syncing: "Syncing…", error: "Sync failed, retrying", offline: "Waiting for connection", auth: "Sign in again to resume", off: "" }[status] || "";
-      body = `<div class="setting"><div style="display:flex;gap:.7rem;align-items:center">${st.picture ? `<img src="${esc(st.picture)}" alt="" width="36" height="36" style="border-radius:50%" referrerpolicy="no-referrer">` : ""}<div><b>${esc(st.name || st.email)}</b><span class="d">${esc(st.email)}</span></div></div><span class="chip ${status === "idle" ? "jade" : ""}">${esc(label)}</span></div>
+      body = `<div class="setting"><div style="display:flex;gap:.7rem;align-items:center">${st.picture ? `<img src="${esc(st.picture)}" alt="" width="36" height="36" style="border-radius:50%" referrerpolicy="no-referrer">` : ""}<div><b>${esc(st.name || st.email || "Google account")}</b><span class="d">${esc(st.email)}</span></div></div><span class="chip ${status === "idle" ? "jade" : ""}">${esc(label)}</span></div>
 <div class="setting"><div><b>Last sync</b><span class="d">${esc(ago(st.last))}${st.err ? ` · ${esc(st.err)}` : ""}</span></div><button class="btn" data-act="sync-now" ${status === "syncing" ? "disabled" : ""}>${ico("repeat")}Sync now</button></div>
 <div class="setting"><div><b>Automatic sync</b><span class="d">Sync a few seconds after changes, when you return to the app and every few minutes.</span></div><label class="switch"><input type="checkbox" data-act="sync-auto" ${st.auto ? "checked" : ""} aria-label="Automatic sync"><span></span></label></div>
 <div class="setting"><div><b>Backups</b><span class="d">A daily copy is kept in Drive (last ${KEEP_REMOTE_BACKUPS}) and on this device (last ${KEEP_LOCAL_SNAPSHOTS}).</span></div><div class="row"><button class="btn" data-act="sync-backup-now">Back up now</button><button class="btn" data-act="sync-list">Show backups</button></div></div>
@@ -982,7 +984,9 @@ const Sync = (() => {
       return;
     }
     if (!r.scopeOk) {
-      const msg = "Drive permission was not granted. Sign in again and tick the box that lets HSK Hub store its data in your Google Drive.";
+      const msg = "Drive permission was not granted. Sign in again and allow HSK Hub to store its data in your Google Drive.";
+      st.fixConsent = true;
+      saveState();
       setStatus(st.on ? "error" : "off", msg);
       toast(msg);
       return;
