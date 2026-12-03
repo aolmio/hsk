@@ -71,6 +71,7 @@
 <symbol id="i-link" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6"/></symbol>
 <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
 <symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></symbol>
+<symbol id="i-network" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><circle cx="4.5" cy="5.5" r="2"/><circle cx="19.5" cy="5.5" r="2"/><circle cx="4.5" cy="18.5" r="2"/><circle cx="19.5" cy="18.5" r="2"/><path d="M6 7l4 3.5M18 7l-4 3.5M6 17l4-3.5M18 17l-4-3.5"/></symbol>
 <symbol id="i-shuffle" viewBox="0 0 24 24"><path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></symbol>
 <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
 <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><circle cx="19" cy="12" r="1.6" fill="currentColor"/></symbol>
@@ -389,6 +390,17 @@
 <div id="rv-root"></div>
 </section>
 
+<section class="view" id="v-map" hidden>
+<div class="page-head">
+<div>
+<span class="eyebrow">Explore</span>
+<h1 class="title" tabindex="-1">Word map</h1>
+<p class="lede">See which words are used together, which overlap in meaning, and which are opposites. Links are found automatically and you can add your own.</p>
+</div>
+</div>
+<div id="map-root"></div>
+</section>
+
 <section class="view" id="v-mock" hidden>
 <div class="page-head">
 <div>
@@ -536,6 +548,7 @@
 <div class="setting"><div><b>Extended character breakdown</b><span class="d">Split characters into their components in the analyzer and word details.</span></div><label class="switch"><input type="checkbox" data-setting="extBreakdown" data-type="bool" aria-label="Extended breakdown"><span></span></label></div>
 <div class="setting"><div><b>Flashcard front</b><span class="d">What you see before flipping.</span></div>
 <select class="select" data-setting="fcDirection"><option value="zh">Hanzi</option><option value="en">Meaning</option><option value="audio">Audio only</option><option value="cloze">Sentence with blank</option></select></div>
+<div class="setting"><div><b>Copy datasets to Drive automatically</b><span class="d">When a dictionary or sentence dataset is downloaded, also keep a copy in your Drive so the app still works if the original sources go offline. Uses extra data.</span></div><label class="switch"><input type="checkbox" data-setting="mirrorAuto" data-type="bool" aria-label="Copy datasets to Drive automatically"><span></span></label></div>
 <div class="setting"><div><b>Example sentences</b><span class="d">Show a real example sentence on the back of each flashcard.</span></div><label class="switch"><input type="checkbox" data-setting="showExamples" data-type="bool" aria-label="Example sentences"><span></span></label></div>
 </div>
 <div class="card" style="grid-column:1/-1" id="sync-card"></div>

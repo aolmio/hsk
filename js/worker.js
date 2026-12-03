@@ -50,6 +50,32 @@ function examples(words, per, minLen, maxLen) {
   return res;
 }
 
+const STOP = new Set("的 了 是 在 我 你 他 她 它 们 不 也 都 和 有 就 吗 呢 吧 很 这 那 个 一 什么 没 要 会 能 可以 把 被 对 从 到 给 着 过 还 又 才 但 而 与 或 如果 因为 所以 但是 我们 你们 他们 她们 自己 这个 那个 一个 没有 不是 还是 已经".split(" "));
+function collocates(word, limit) {
+  const counts = new Map();
+  let sentences = 0;
+  const has = k => dict.has(k);
+  for (let i = 0; i < corpus.length && sentences < 800; i++) {
+    const it = corpus[i];
+    if (!it.zh.includes(word)) continue;
+    sentences++;
+    const seenHere = new Set();
+    segmentWith(it.zh, has, dict.size > 500).forEach(t => {
+      if (!t.zh || t.text === word || STOP.has(t.text) || seenHere.has(t.text)) return;
+      if (word.includes(t.text) || t.text.includes(word)) return;
+      if (t.text.length === 1 && !dict.has(t.text)) return;
+      seenHere.add(t.text);
+      counts.set(t.text, (counts.get(t.text) || 0) + 1);
+    });
+  }
+  const items = Array.from(counts.entries())
+    .filter(([w]) => dict.has(w))
+    .sort((a, b) => b[1] - a[1] || b[0].length - a[0].length)
+    .slice(0, limit || 16)
+    .map(([w, n]) => ({ w, n }));
+  return { items, sentences };
+}
+
 self.onmessage = e => {
   const m = e.data || {};
   let out = { id: m.id, ok: true };
@@ -67,6 +93,8 @@ self.onmessage = e => {
       Object.assign(out, search(m.q, m.source, m.limit, m.minLen, m.maxLen));
     } else if (m.op === "examples") {
       out.map = examples(m.words, m.per || 3, m.minLen || 4, m.maxLen || 30);
+    } else if (m.op === "collocates") {
+      Object.assign(out, collocates(m.word, m.limit));
     } else if (m.op === "stats") {
       out.count = corpus.length;
       out.sources = Array.from(sources.entries());

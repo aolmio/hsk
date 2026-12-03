@@ -125,9 +125,9 @@ nav.innerHTML = html;
 $$(".bn[data-nav]").forEach(b => b.classList.toggle("on", b.dataset.nav === cur));
 }
 
-const ROUTE_TITLES = { home: "Home", mock: "Mock test", review: "Daily review", analyzer: "Text analyzer", radicals: "Radicals", measure: "Measure words", worksheet: "Worksheets", sentences: "Sentence search", confuse: "Confusables", translate: "Translator", words: "Function words", saved: "Saved words", stats: "Progress", facts: "Facts & tips", settings: "Settings", level: "Level" };
+const ROUTE_TITLES = { home: "Home", map: "Word map", mock: "Mock test", review: "Daily review", analyzer: "Text analyzer", radicals: "Radicals", measure: "Measure words", worksheet: "Worksheets", sentences: "Sentence search", confuse: "Confusables", translate: "Translator", words: "Function words", saved: "Saved words", stats: "Progress", facts: "Facts & tips", settings: "Settings", level: "Level" };
 const VIEW_ENTER = {};
-const ROUTE_MODULES = { words: "words", confuse: "confuse", translate: "translate", mock: "mock" };
+const ROUTE_MODULES = { words: "words", confuse: "confuse", translate: "translate", mock: "mock", map: "semmap" };
 A["nav-fold"] = el => {
 S.misc.navFold = S.misc.navFold || {};
 const key = el.dataset.f;
@@ -313,7 +313,7 @@ ${a.notes.length ? `<div class="mt-s">${sandhiPill(a, true)}</div><p class="tiny
 <div class="row mt">
 <button class="btn" data-act="speak" data-t="${esc(key)}">${ico("volume")}Listen</button>
 <button class="btn" data-act="speak" data-t="${esc(key)}" data-slow="1">${ico("volume")}Slow</button>
-<button class="btn ${saved ? "on" : ""}" data-act="save" data-key="${esc(key)}">${ico("star")}${saved ? "Saved" : "Save"}</button>
+<button class="btn ${saved ? "on" : ""}" data-act="save" data-key="${esc(key)}">${ico("star")}${saved ? "Saved" : "Save"}</button><button class="btn" data-act="map-open" data-key="${esc(key)}">${ico("network")}Word map</button>
 <button class="btn" data-act="learn" data-key="${esc(key)}">${ico("cards")}${st === "new" ? "Add to review" : "In review"}</button>
 </div>
 <div class="d-sec"><h3 class="sub">Meaning</h3>

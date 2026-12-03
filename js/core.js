@@ -78,12 +78,17 @@ dailyGoal: 20,
 newPerSession: 10,
 fcDirection: "zh",
 showExamples: true,
+mirrorAuto: false,
 extBreakdown: false
 };
 
 const S = {
 settings: Object.assign({}, DEFAULT_SETTINGS, store.get(K.settings, {})),
 deck: new Map(),
+links: (() => {
+const v = store.get("hsk_hub_links", []);
+return Array.isArray(v) ? v : [];
+})(),
 srs: store.get(K.srs, {}) || {},
 stats: store.get(K.stats, { days: {}, best: 0 }) || { days: {}, best: 0 },
 misc: store.get(K.misc, {}) || {},
@@ -141,6 +146,10 @@ changed("stats");
 misc: () => {
 store.set(K.misc, S.misc);
 changed("misc");
+},
+links: () => {
+store.set("hsk_hub_links", S.links);
+changed("links");
 }
 };
 
@@ -196,6 +205,8 @@ confuse: ["js/confuse.js"],
 translate: ["js/translate.js"],
 decomp: ["js/decomp.js"],
 quizx: ["js/quizx.js"],
+mirror: ["js/mirror.js"],
+semmap: ["js/semmap.js"],
 mock: ["js/mock.js"]
 };
 const MODULE_STATE = new Map();
@@ -605,6 +616,21 @@ try {
 this.db.transaction("kv", "readwrite").objectStore("kv").put(value, key);
 } catch (e) {}
 },
+async all() {
+await this.open();
+if (!this.db) return [];
+return new Promise(resolve => {
+try {
+const st = this.db.transaction("kv").objectStore("kv");
+const kr = st.getAllKeys();
+const vr = st.getAll();
+vr.onsuccess = () => resolve((kr.result || []).map((k, i) => ({ url: k, rec: vr.result[i] })).filter(x => typeof x.url === "string" && /^https?:/.test(x.url) && x.rec && x.rec.v !== undefined));
+vr.onerror = () => resolve([]);
+} catch (e) {
+resolve([]);
+}
+});
+},
 async clear() {
 await this.open();
 if (!this.db) return;
@@ -621,6 +647,23 @@ resolve();
 }
 };
 
+const MirrorHook = {
+async get(url, kind) {
+try {
+if (typeof Sync === "undefined" || !Sync.state().on) return null;
+await loadModule("mirror");
+return await Mirror.get(url, kind);
+} catch (e) {
+return null;
+}
+},
+note(url, kind, data) {
+try {
+if (typeof Sync === "undefined" || !Sync.state().on || !S.settings.mirrorAuto || /hanzi-writer-data/.test(url)) return;
+loadModule("mirror").then(() => Mirror.queue(url, kind, data), () => {});
+} catch (e) {}
+}
+};
 const NET = { inflight: new Map(), ok: 0, fail: 0 };
 const CACHE_TTL = 180 * DAY;
 const STROKE_URL = c => `https://cdn.jsdelivr.net/npm/hanzi-writer-data@2.0.1/${encodeURIComponent(c)}.json`;
@@ -648,10 +691,17 @@ const data = await netFetch(url, kind);
 if (data != null) {
 NET.ok++;
 idb.set(url, { t: Date.now(), v: data });
+MirrorHook.note(url, kind, data);
 return data;
 }
 NET.fail++;
-return hit ? hit.v : null;
+if (hit) return hit.v;
+const mirrored = await MirrorHook.get(url, kind);
+if (mirrored != null) {
+idb.set(url, { t: Date.now() - (CACHE_TTL - 3 * DAY), v: mirrored });
+return mirrored;
+}
+return null;
 })();
 NET.inflight.set(id, p);
 p.finally(() => NET.inflight.delete(id));

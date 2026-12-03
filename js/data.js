@@ -45,6 +45,7 @@ const NAV_ITEMS = [
 { id: "worksheet", label: "Worksheets", icon: "print", group: "Tools" },
 { id: "translate", label: "Translator", icon: "globe", group: "Tools" },
 { id: "sentences", label: "Sentence search", icon: "chat", group: "Tools" },
+{ id: "map", label: "Word map", icon: "network", group: "Tools" },
 { id: "confuse", label: "Confusables", icon: "shuffle", group: "Tools" },
 { id: "saved", label: "Saved words", icon: "star", group: "Library" },
 { id: "stats", label: "Progress", icon: "chart", group: "Library" },

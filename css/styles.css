@@ -672,3 +672,29 @@ html, body { background: #fff !important; color: #000 !important; }
 .mk-dot.cur { outline: 2px solid var(--seal); }
 .q-opt.picked { border-color: var(--seal); background: var(--seal-soft, var(--sunken)); }
 #mk-time.warn { background: var(--seal); color: #fff; }
+
+.semmap-svg { width: 100%; max-height: 460px; display: block; margin-top: 0.6rem; }
+.sem-edge { stroke-width: 1.6; opacity: 0.55; }
+.sem-edge.mine { stroke-width: 2.8; opacity: 0.9; }
+.sem-edge.e-interact { stroke: var(--jade); }
+.sem-edge.e-intertwine { stroke: var(--gold); }
+.sem-edge.e-contrast { stroke: var(--seal); stroke-dasharray: 5 4; }
+.sem-node { cursor: pointer; }
+.sem-node rect { fill: var(--surface); stroke-width: 2; }
+.sem-node.n-interact rect { stroke: var(--jade); }
+.sem-node.n-intertwine rect { stroke: var(--gold); }
+.sem-node.n-contrast rect { stroke: var(--seal); }
+.sem-node.mine rect { stroke-width: 3.5; }
+.sem-node text, .sem-center text { fill: var(--ink); font-size: 17px; pointer-events: none; }
+.sem-node:hover rect, .sem-node:focus rect { fill: var(--sunken); }
+.sem-node:focus { outline: none; }
+.sem-center rect { fill: var(--seal); }
+.sem-center text { fill: #fff; font-size: 22px; }
+.sem-row { display: flex; gap: 0.6rem; align-items: center; padding: 0.45rem 0; border-top: 1px solid var(--line); }
+.sem-row:first-of-type { border-top: 0; }
+.sem-w { display: flex; flex-direction: column; align-items: center; min-width: 4.2rem; background: none; border: 0; cursor: pointer; color: inherit; }
+.sem-w .han { font-size: 1.25rem; }
+.sem-chip.off { opacity: 0.45; }
+.sem-chip.interact.on, .sem-h.interact { color: var(--jade); }
+.sem-chip.intertwine.on, .sem-h.intertwine { color: var(--gold); }
+.sem-chip.contrast.on, .sem-h.contrast { color: var(--seal); }

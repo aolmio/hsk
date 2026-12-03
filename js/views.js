@@ -829,7 +829,7 @@ applySettings();
 if (k === "extBreakdown") loadModule("decomp").then(() => extRefresh(), () => {});
 }
 function backupObject() {
-return { app: "hsk-hub", version: 1, exported: new Date().toISOString(), settings: S.settings, deck: Array.from(S.deck.values()), srs: S.srs, stats: S.stats, misc: S.misc };
+return { app: "hsk-hub", version: 1, links: S.links, exported: new Date().toISOString(), settings: S.settings, deck: Array.from(S.deck.values()), srs: S.srs, stats: S.stats, misc: S.misc };
 }
 A["data-export"] = () => {
 downloadFile(`hsk-hub-backup-${dayKey()}.json`, JSON.stringify(backupObject(), null, 2), "application/json");
@@ -853,6 +853,8 @@ Sync.wipeIntent();
 S.deck.forEach(it => (it.upd = Date.now()));
 S.stats = data.stats && typeof data.stats === "object" && data.stats.days ? data.stats : { days: {}, best: 0 };
 S.misc = data.misc && typeof data.misc === "object" ? data.misc : {};
+S.links = Array.isArray(data.links) ? data.links.filter(l => l && l.id && l.a && l.b && l.t).slice(0, 5000).map(l => Object.assign({}, l, { mt: Date.now() })) : [];
+persist.links();
 if (data.settings && typeof data.settings === "object") S.settings = Object.assign({}, DEFAULT_SETTINGS, data.settings);
 persist.deck();
 persist.srs();
@@ -884,6 +886,8 @@ S.deck.clear();
 S.srs = {};
 S.stats = { days: {}, best: 0 };
 S.misc = {};
+S.links = [];
+persist.links();
 Sync.wipeIntent();
 persist.deck();
 persist.srs();
@@ -910,7 +914,7 @@ if (!el || el.tagName === "FORM") return;
 const act = el.dataset.act;
 const fn = A[act];
 if (!fn) {
-const mod = /^(tr-|an-to-zh)/.test(act) ? "translate" : /^cf-/.test(act) ? "confuse" : /^(mk-|mock-)/.test(act) ? "mock" : "";
+const mod = /^(tr-|an-to-zh)/.test(act) ? "translate" : /^cf-/.test(act) ? "confuse" : /^(mk-|mock-)/.test(act) ? "mock" : /^map-/.test(act) ? "semmap" : /^mir-/.test(act) ? "mirror" : "";
 if (mod) loadModule(mod).then(() => A[act] && A[act](el, e), () => toast("Could not load this section."));
 return;
 }

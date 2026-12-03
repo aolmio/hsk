@@ -149,8 +149,36 @@ const Sync = (() => {
     });
     return out;
   }
+  const LINK_TYPES = ["interact", "intertwine", "contrast"];
+  const linkSig = l => [num(l.mt), l.del ? 1 : 0, l.hide ? 1 : 0, l.t, l.a, l.b, l.note || ""].join("|");
+  function cleanLink(id, l) {
+    if (!l || typeof l !== "object" || !LINK_TYPES.includes(l.t) || typeof l.a !== "string" || typeof l.b !== "string" || !l.a || !l.b) return null;
+    const o = { id: String(id).slice(0, 48), a: l.a.slice(0, 60), b: l.b.slice(0, 60), t: l.t, note: String(l.note || "").slice(0, 200), mt: num(l.mt) };
+    if (l.del) o.del = true;
+    if (l.hide) o.hide = true;
+    return o;
+  }
   function emptyPayload() {
-    return { app: "hsk-hub", v: 2, updated: 0, device: "", srs: {}, deck: {}, tomb: { srs: {}, deck: {} }, days: {}, best: 0, settings: {}, smt: 0, misc: { qbest: 0, mocks: [] } };
+    return { app: "hsk-hub", v: 2, updated: 0, device: "", srs: {}, deck: {}, links: {}, tomb: { srs: {}, deck: {} }, days: {}, best: 0, settings: {}, smt: 0, misc: { qbest: 0, mocks: [] } };
+  }
+  async function sha256(text) {
+    try {
+      const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+      return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, "0")).join("").slice(0, 32);
+    } catch (e) {
+      let h = 2166136261;
+      for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+      return (h >>> 0).toString(16) + text.length.toString(16);
+    }
+  }
+  async function payloadHash(p) {
+    const parts = [];
+    Object.keys(p.srs || {}).sort().forEach(k => parts.push("s" + k + recSig(p.srs[k])));
+    Object.keys(p.deck || {}).sort().forEach(k => parts.push("d" + k + deckSig(p.deck[k])));
+    Object.keys(p.links || {}).sort().forEach(k => parts.push("l" + k + linkSig(p.links[k])));
+    Object.keys(p.days || {}).sort().forEach(k => parts.push("y" + k + JSON.stringify(p.days[k])));
+    parts.push("c" + JSON.stringify(p.settings || {}), "q" + num(p.best) + "m" + JSON.stringify((p.misc && p.misc.mocks || []).map(m => m.id)));
+    return sha256(parts.join("\n"));
   }
   function normalize(p) {
     const out = emptyPayload();
@@ -186,6 +214,12 @@ const Sync = (() => {
         out.days[d] = o;
       }
     });
+    Object.keys(p.links || {})
+      .slice(0, 6000)
+      .forEach(k => {
+        const l = cleanLink(k, p.links[k]);
+        if (l) out.links[l.id] = l;
+      });
     out.best = num(p.best);
     out.settings = cleanSettings(p.settings);
     out.smt = num(p.smt);
@@ -206,7 +240,12 @@ const Sync = (() => {
       const it = cleanDeckItem(v);
       if (it) deck[k] = it;
     });
-    return { app: "hsk-hub", v: 2, updated: Date.now(), device: deviceId(), srs, deck, tomb: { srs: {}, deck: {} }, days: JSON.parse(JSON.stringify(S.stats.days || {})), best: num(S.stats.best), settings: cleanSettings(S.settings), smt: num(S.misc.smt), misc: { qbest: num(S.misc.qbest), mocks: Array.isArray(S.misc.mocks) ? S.misc.mocks.slice(0, 60) : [] } };
+    const links = {};
+    (S.links || []).forEach(l => {
+      const c = cleanLink(l.id, l);
+      if (c) links[c.id] = c;
+    });
+    return { app: "hsk-hub", v: 2, updated: Date.now(), device: deviceId(), srs, deck, links, tomb: { srs: {}, deck: {} }, days: JSON.parse(JSON.stringify(S.stats.days || {})), best: num(S.stats.best), settings: cleanSettings(S.settings), smt: num(S.misc.smt), misc: { qbest: num(S.misc.qbest), mocks: Array.isArray(S.misc.mocks) ? S.misc.mocks.slice(0, 60) : [] } };
   }
 
   function mergeData(localIn, remoteIn, baseIn, opts) {
@@ -215,7 +254,7 @@ const Sync = (() => {
     const base = baseIn && baseIn.srs ? baseIn : { srs: {}, deck: {} };
     const force = !!(opts && opts.force);
     const now = (opts && opts.now) || Date.now();
-    const res = { srs: {}, deck: {}, days: {}, best: 0, settings: {}, smt: 0, misc: { qbest: 0, mocks: [] }, tomb: { srs: {}, deck: {} }, push: false, pull: false, srsChanged: [], deckChanged: false, daysChanged: false, settingsPulled: false, miscChanged: false, localDeletes: 0 };
+    const res = { srs: {}, deck: {}, links: {}, linksChanged: false, days: {}, best: 0, settings: {}, smt: 0, misc: { qbest: 0, mocks: [] }, tomb: { srs: {}, deck: {} }, push: false, pull: false, srsChanged: [], deckChanged: false, daysChanged: false, settingsPulled: false, miscChanged: false, localDeletes: 0 };
     const guard = (b, l) => !force && ((l === 0 && b > 0) || (b >= 20 && l < b * 0.5));
     const baseSrsKeys = Object.keys(base.srs);
     const baseDeckKeys = Object.keys(base.deck || {});
@@ -305,6 +344,31 @@ const Sync = (() => {
       if (!res.deck[k] && now - tomb.deck[k] < TOMB_TTL) res.tomb.deck[k] = tomb.deck[k];
     });
 
+    new Set(Object.keys(local.links || {}).concat(Object.keys(remote.links || {}))).forEach(id => {
+      const a = (local.links || {})[id];
+      const b = (remote.links || {})[id];
+      let win;
+      let from;
+      if (a && b) {
+        from = num(a.mt) >= num(b.mt) ? "a" : "b";
+        win = from === "a" ? a : b;
+      } else if (a) {
+        win = a;
+        from = "a";
+      } else {
+        win = b;
+        from = "b";
+      }
+      if (win.del && now - num(win.mt) > TOMB_TTL) return;
+      res.links[id] = win;
+      if (a && b && linkSig(a) === linkSig(b)) return;
+      if (from === "a") res.push = true;
+      else {
+        res.pull = true;
+        res.linksChanged = true;
+      }
+    });
+
     const dayKeys = new Set(Object.keys(local.days).concat(Object.keys(remote.days)));
     dayKeys.forEach(d => {
       const a = local.days[d] || {};
@@ -353,7 +417,7 @@ const Sync = (() => {
   }
 
   function buildPayload(res) {
-    return { app: "hsk-hub", v: 2, updated: Date.now(), device: deviceId(), srs: res.srs, deck: res.deck, tomb: res.tomb, days: res.days, best: res.best, settings: res.settings, smt: res.smt, misc: res.misc };
+    return { app: "hsk-hub", v: 2, updated: Date.now(), device: deviceId(), srs: res.srs, deck: res.deck, links: res.links, tomb: res.tomb, days: res.days, best: res.best, settings: res.settings, smt: res.smt, misc: res.misc };
   }
 
   function applyMerged(res) {
@@ -392,6 +456,10 @@ const Sync = (() => {
         Object.keys(res.deck).forEach(k => S.deck.set(k, Object.assign({}, res.deck[k])));
         store.set(K.deck, Array.from(S.deck.values()));
       }
+      if (res.linksChanged) {
+        S.links = Object.values(res.links);
+        store.set("hsk_hub_links", S.links);
+      }
       if (res.daysChanged) {
         S.stats.days = res.days;
         S.stats.best = Math.max(res.best, num(S.stats.best));
@@ -410,7 +478,7 @@ const Sync = (() => {
         S.misc.mocks = res.misc.mocks;
       }
       if (res.settingsPulled || res.miscChanged) store.set(K.misc, S.misc);
-      return { changed: changed.length, deckDiff, settings: res.settingsPulled };
+      return { changed: changed.length, deckDiff, settings: res.settingsPulled, links: res.linksChanged };
     } finally {
       applying = false;
     }
@@ -421,7 +489,7 @@ const Sync = (() => {
       refreshBadges();
       if (info.settings) applySettings();
       const n = S.route.name;
-      if (["home", "stats", "saved", "settings"].includes(n) && VIEW_ENTER[n]) VIEW_ENTER[n]();
+      if (["home", "stats", "saved", "settings", "map"].includes(n) && VIEW_ENTER[n]) VIEW_ENTER[n]();
     } catch (e) {}
   }
 
@@ -602,7 +670,7 @@ const Sync = (() => {
     const out = [];
     let page = "";
     do {
-      const res = await gfetch(`${API}/files?spaces=appDataFolder&pageSize=100&orderBy=createdTime&fields=nextPageToken,files(id,name,createdTime,modifiedTime,size,version)&q=${q(query)}${page ? "&pageToken=" + page : ""}`);
+      const res = await gfetch(`${API}/files?spaces=appDataFolder&pageSize=100&orderBy=createdTime&fields=nextPageToken,files(id,name,createdTime,modifiedTime,size,version,appProperties)&q=${q(query)}${page ? "&pageToken=" + page : ""}`);
       const j = await res.json();
       (j.files || []).forEach(f => out.push(f));
       page = j.nextPageToken || "";
@@ -618,15 +686,34 @@ const Sync = (() => {
     const j = await res.json();
     return String(j.version || "");
   }
-  async function createFile(name, obj) {
+  function multipart(meta, bodyParts, type) {
     const b = "hskhub" + Math.random().toString(36).slice(2);
-    const body = `--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({ name, parents: ["appDataFolder"] })}\r\n--${b}\r\nContent-Type: application/json\r\n\r\n${JSON.stringify(obj)}\r\n--${b}--`;
-    const res = await gfetch(`${UPLOAD}/files?uploadType=multipart&fields=id,version`, { method: "POST", headers: { "Content-Type": `multipart/related; boundary=${b}` }, body });
+    const blob = new Blob([`--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${b}\r\nContent-Type: ${type}\r\n\r\n`].concat(bodyParts, [`\r\n--${b}--`]));
+    return { body: blob, type: `multipart/related; boundary=${b}` };
+  }
+  async function createFile(name, obj, props) {
+    const m = multipart({ name, parents: ["appDataFolder"], appProperties: props || undefined }, [JSON.stringify(obj)], "application/json");
+    const res = await gfetch(`${UPLOAD}/files?uploadType=multipart&fields=id,version`, { method: "POST", headers: { "Content-Type": m.type }, body: m.body });
     return res.json();
   }
-  async function updateFile(id, obj) {
-    const res = await gfetch(`${UPLOAD}/files/${id}?uploadType=media&fields=id,version`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(obj) });
+  async function updateFile(id, obj, props) {
+    const m = multipart({ appProperties: props || undefined }, [JSON.stringify(obj)], "application/json");
+    const res = await gfetch(`${UPLOAD}/files/${id}?uploadType=multipart&fields=id,version`, { method: "PATCH", headers: { "Content-Type": m.type }, body: m.body });
     return res.json();
+  }
+  async function createBytes(name, bytes, props) {
+    const m = multipart({ name, parents: ["appDataFolder"], appProperties: props || undefined }, [bytes], "application/octet-stream");
+    const res = await gfetch(`${UPLOAD}/files?uploadType=multipart&fields=id,version`, { method: "POST", headers: { "Content-Type": m.type }, body: m.body });
+    return res.json();
+  }
+  async function updateBytes(id, bytes, props) {
+    const m = multipart({ appProperties: props || undefined }, [bytes], "application/octet-stream");
+    const res = await gfetch(`${UPLOAD}/files/${id}?uploadType=multipart&fields=id,version`, { method: "PATCH", headers: { "Content-Type": m.type }, body: m.body });
+    return res.json();
+  }
+  async function downloadBytes(id) {
+    const res = await gfetch(`${API}/files/${id}?alt=media`);
+    return new Uint8Array(await res.arrayBuffer());
   }
   async function deleteFile(id) {
     try {
@@ -668,25 +755,51 @@ const Sync = (() => {
 
   async function takeSnapshot(tag) {
     const p = snapshot();
-    await DB.kvPut("snap:" + tag, p);
+    p._h = await payloadHash(p);
+    const dated = /^\d{4}-\d{2}-\d{2}$/.test(tag);
     const keys = (await DB.kvKeys("snap:")).filter(k => /^snap:\d{4}-\d{2}-\d{2}$/.test(k)).sort();
-    while (keys.length > KEEP_LOCAL_SNAPSHOTS) await DB.kvDelete(keys.shift());
+    if (dated && keys.length) {
+      const last = await DB.kvGet(keys[keys.length - 1]);
+      if (last && last._h === p._h) return false;
+    }
+    await DB.kvPut("snap:" + tag, p);
+    const all = (await DB.kvKeys("snap:")).filter(k => /^snap:\d{4}-\d{2}-\d{2}$/.test(k)).sort();
+    while (all.length > KEEP_LOCAL_SNAPSHOTS) await DB.kvDelete(all.shift());
+    return true;
   }
 
   async function remoteBackup(payload) {
     const today = todayKey();
     const name = `${BK}${today}.json`;
+    const h = await payloadHash(payload);
     const files = await listFiles(`name contains '${BK}' and trashed = false`);
-    const same = files.find(f => f.name === name);
-    if (same) await updateFile(same.id, payload);
-    else await createFile(name, payload);
-    const names = new Set(files.map(f => f.name));
+    const seen = new Set();
+    const unique = [];
+    for (const f of files) {
+      if (seen.has(f.name)) await deleteFile(f.id);
+      else {
+        seen.add(f.name);
+        unique.push(f);
+      }
+    }
+    const sorted = unique.slice().sort((a, b) => (a.name < b.name ? 1 : -1));
+    const latest = sorted[0];
+    if (latest && latest.appProperties && latest.appProperties.h === h) {
+      st.backupDay = today;
+      saveState();
+      return "unchanged";
+    }
+    const same = unique.find(f => f.name === name);
+    if (same) await updateFile(same.id, payload, { h });
+    else await createFile(name, payload, { h });
+    const names = new Set(unique.map(f => f.name));
     names.add(name);
     const keep = new Set(Array.from(names).sort().reverse().slice(0, KEEP_REMOTE_BACKUPS));
-    for (const f of files) if (!keep.has(f.name)) await deleteFile(f.id);
+    for (const f of unique) if (!keep.has(f.name)) await deleteFile(f.id);
     st.backupDay = today;
     saveState();
     backupsCache = null;
+    return "saved";
   }
 
   function setStatus(s, msg) {
@@ -732,17 +845,18 @@ const Sync = (() => {
           const info = applyMerged(res);
           const payload = buildPayload(res);
           if (!remote.payload || res.push || remote.extras.length) {
+            const ph = await payloadHash(payload);
             if (remote.id) {
               const cur = await getVersion(remote.id);
               if (remote.version && cur !== remote.version) continue;
-              await updateFile(remote.id, payload);
+              await updateFile(remote.id, payload, { h: ph });
             } else {
-              await createFile(MAIN, payload);
+              await createFile(MAIN, payload, { h: ph });
             }
             for (const id of remote.extras) await deleteFile(id);
           }
           await DB.kvPut("syncBase", makeBase(res));
-          if (info.changed || info.deckDiff || info.settings) refreshUi(info);
+          if (info.changed || info.deckDiff || info.settings || info.links) refreshUi(info);
           if (st.backupDay !== todayKey()) {
             try {
               await remoteBackup(payload);
@@ -880,11 +994,13 @@ const Sync = (() => {
     toast("Signed out. Your progress stays on this device.");
   }
   async function deleteCloud() {
-    const ok = await dialogAsk({ title: "Delete cloud data?", message: "This permanently deletes the synced progress and every backup stored in your Google Drive for HSK Hub. Data on this device is not touched.", okLabel: "Delete cloud data", danger: true });
+    const ok = await dialogAsk({ title: "Delete cloud data?", message: "This permanently deletes the synced progress, every backup and every dataset copy stored in your Google Drive for HSK Hub. Data on this device is not touched.", okLabel: "Delete cloud data", danger: true });
     if (!ok) return;
     try {
       const files = await listFiles("trashed = false");
       for (const f of files) await deleteFile(f.id);
+      if (typeof Mirror !== "undefined") Mirror.reset();
+      cloudCache = null;
       await DB.kvDelete("syncBase");
       st.backupDay = "";
       saveState();
@@ -906,6 +1022,8 @@ const Sync = (() => {
       S.srs = srs;
       if (DB.ok) DB.markSrs();
       else store.set(K.srs, S.srs);
+      S.links = Object.values(p.links).map(l => Object.assign({}, l, { mt: now }));
+      store.set("hsk_hub_links", S.links);
       S.deck.clear();
       Object.keys(p.deck).forEach(k => S.deck.set(k, Object.assign({}, p.deck[k], { upd: now })));
       store.set(K.deck, Array.from(S.deck.values()));
@@ -977,10 +1095,10 @@ const Sync = (() => {
     try {
       setStatus("syncing");
       await getToken(false);
-      await remoteBackup(snapshot());
+      const r = await remoteBackup(snapshot());
       await takeSnapshot(todayKey());
       setStatus("idle", "");
-      toast("Backup saved to Google Drive");
+      toast(r === "unchanged" ? "Nothing has changed since the last backup" : "Backup saved to Google Drive");
       backupsCache = null;
       render();
     } catch (e) {
@@ -1030,12 +1148,18 @@ const Sync = (() => {
       if (st.err) body += `<p class="small mt-s" style="color:var(--seal)">${esc(st.err)}</p>`;
     } else {
       const label = { idle: "Up to date", syncing: "Syncing…", error: "Sync failed, retrying", offline: "Waiting for connection", auth: "Sign in again to resume", off: "" }[status] || "";
-      body = `<div class="setting"><div style="display:flex;gap:.7rem;align-items:center">${st.picture ? `<img src="${esc(st.picture)}" alt="" width="36" height="36" style="border-radius:50%" referrerpolicy="no-referrer">` : ""}<div><b>${esc(st.name || st.email || "Google account")}</b><span class="d">${esc(st.email)}</span></div></div><span class="chip ${status === "idle" ? "jade" : ""}">${esc(label)}</span></div>
+      const helperRow = persistent() ? "" : `<div class="setting"><div><b>Stay signed in: off</b><span class="d">Google sign-in expires every hour, so the app asks you to sign in again. Paste your Cloudflare Worker address to fix this.</span></div></div><div class="row"><input class="input grow" id="sync-worker" placeholder="https://hsk-hub-auth.yourname.workers.dev" aria-label="Sign-in helper address" autocomplete="off" spellcheck="false"><button class="btn primary" data-act="sync-save-worker">Save and test</button></div>`;
+      body = `${helperRow}<div class="setting"><div style="display:flex;gap:.7rem;align-items:center">${st.picture ? `<img src="${esc(st.picture)}" alt="" width="36" height="36" style="border-radius:50%" referrerpolicy="no-referrer">` : ""}<div><b>${esc(st.name || st.email || "Google account")}</b><span class="d">${esc(st.email)}</span></div></div><span class="chip ${status === "idle" ? "jade" : ""}">${esc(label)}</span></div>
 ${persistent() && !store.get(RT_KEY, "") && !(status === "auth" || needAuth) ? `<div class="setting"><div><b>Stay signed in</b><span class="d">Sign in once more on this device to keep syncing without hourly sign-ins.</span></div><button class="btn primary" data-act="sync-reauth">Sign in</button></div>` : ""}${status === "auth" || needAuth ? `<div class="setting"><div><b>Sign-in needed</b><span class="d">Your Google sign-in expired. Tap to continue syncing.</span></div><button class="btn primary" data-act="sync-reauth">Sign in again</button></div>` : ""}
 <div class="setting"><div><b>Last sync</b><span class="d">${esc(ago(st.last))}${st.err ? ` · ${esc(st.err)}` : ""}</span></div><button class="btn" data-act="sync-now" ${status === "syncing" ? "disabled" : ""}>${ico("repeat")}Sync now</button></div>
 <div class="setting"><div><b>Automatic sync</b><span class="d">Sync a few seconds after changes, when you return to the app and every few minutes.</span></div><label class="switch"><input type="checkbox" data-act="sync-auto" ${st.auto ? "checked" : ""} aria-label="Automatic sync"><span></span></label></div>
 <div class="setting"><div><b>Backups</b><span class="d">A daily copy is kept in Drive (last ${KEEP_REMOTE_BACKUPS}) and on this device (last ${KEEP_LOCAL_SNAPSHOTS}).</span></div><div class="row"><button class="btn" data-act="sync-backup-now">Back up now</button><button class="btn" data-act="sync-list">Show backups</button></div></div>
 <div id="sync-backups">${backupsHTML()}</div>
+<div class="setting"><div><b>Datasets in Drive</b><span class="d">Keep copies of the dictionary, grammar and sentence datasets in your Drive so the app still works if the original websites go offline.</span></div><div class="row"><button class="btn" data-act="mir-backup">Back up datasets</button></div></div>
+<label class="small muted" style="display:flex;gap:.5rem;align-items:center"><input type="checkbox" id="mir-strokes"> Include stroke-order data for HSK 1–3 characters (larger)</label>
+<p class="small muted" id="mir-status" aria-live="polite"></p>
+<div class="setting"><div><b>Cloud storage</b><span class="d">See and delete what HSK Hub keeps in your Drive.</span></div><button class="btn" data-act="sync-cloud">Manage</button></div>
+<div id="cloud-list">${cloudHTML()}</div>
 <div class="row mt"><button class="btn" data-act="sync-disconnect">Sign out</button><button class="btn danger" data-act="sync-delete-cloud">Delete cloud data</button></div>`;
     }
     const log = store.get("hsk_hub_dbg", []);
@@ -1059,10 +1183,20 @@ ${persistent() && !store.get(RT_KEY, "") && !(status === "auth" || needAuth) ? `
     tokenClient = null;
     render();
   };
-  A["sync-save-worker"] = () => {
+  A["sync-save-worker"] = async () => {
     const v = (($("#sync-worker") || {}).value || "").trim().replace(/\/+$/, "");
     if (!/^https:\/\/[\w.-]+(:\d+)?$/.test(v)) return toast("Enter the Worker address, starting with https://");
+    try {
+      const res = await fetch(v + "/health");
+      const d = await res.json();
+      if (!d.ok) throw new Error("bad");
+      if (!d.configured) return toast("The Worker answered but is missing GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET or ALLOWED_ORIGIN. Add them in Cloudflare, Settings, Variables, then deploy.");
+    } catch (e) {
+      return toast("Could not reach the Worker from this site. Check the address, and that ALLOWED_ORIGIN is exactly " + location.origin);
+    }
     store.set(WORKER_KEY, v);
+    dbg("helper-saved", v);
+    toast(st.on ? "Helper works. Tap Sign in once more to stay signed in." : "Helper works. Now sign in with Google.");
     render();
   };
   A["sync-clear-worker"] = () => {
@@ -1092,6 +1226,88 @@ ${persistent() && !store.get(RT_KEY, "") && !(status === "auth" || needAuth) ? `
   A["sync-restore"] = el => restoreRemote(el.dataset.id);
   A["sync-restore-local"] = el => restoreLocal(el.dataset.key);
 
+  let cloudCache = null;
+  const fmtSize = n => (n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB");
+  async function loadCloud() {
+    try {
+      const files = await listFiles("trashed = false");
+      cloudCache = { files, error: "" };
+    } catch (e) {
+      cloudCache = { files: [], error: e.message || "Could not read Drive" };
+    }
+    render();
+  }
+  function groupFiles(files) {
+    const groups = [];
+    const ds = new Map();
+    files.forEach(f => {
+      const m = /^hsk-hub-ds-(.+?)\.(\d+)of(\d+)\./.exec(f.name);
+      if (m) {
+        const g = ds.get(m[1]) || { kind: "ds", name: f.appProperties && f.appProperties.l ? f.appProperties.l : "Dataset " + m[1], ids: [], size: 0, time: f.modifiedTime };
+        g.ids.push(f.id);
+        g.size += num(f.size);
+        ds.set(m[1], g);
+      } else if (f.name === MAIN) groups.push({ kind: "sync", name: "Synced progress", ids: [f.id], size: num(f.size), time: f.modifiedTime });
+      else if (f.name.startsWith(BK)) groups.push({ kind: "backup", name: "Backup " + f.name.replace(BK, "").replace(".json", ""), ids: [f.id], size: num(f.size), time: f.modifiedTime });
+      else groups.push({ kind: "other", name: f.name, ids: [f.id], size: num(f.size), time: f.modifiedTime });
+    });
+    return groups.concat(Array.from(ds.values()));
+  }
+  function cloudHTML() {
+    if (!cloudCache) return "";
+    const groups = groupFiles(cloudCache.files);
+    const total = groups.reduce((a, g) => a + g.size, 0);
+    const label = { sync: "Progress", backup: "Backup", ds: "Dataset", other: "Other" };
+    const rows = groups.sort((a, b) => (a.kind + a.name < b.kind + b.name ? -1 : 1)).map(g => `<div class="setting"><div><b>${esc(g.name)}</b><span class="d">${label[g.kind]} · ${fmtSize(g.size)}${g.time ? " · " + esc(new Date(g.time).toLocaleDateString()) : ""}</span></div><button class="btn sm danger" data-act="sync-del-file" data-ids="${esc(g.ids.join(","))}" data-name="${esc(g.name)}">Delete</button></div>`);
+    const counts = { backup: groups.filter(g => g.kind === "backup").length, ds: groups.filter(g => g.kind === "ds").length };
+    return `<p class="small muted mt">${groups.length} item${groups.length === 1 ? "" : "s"} in your Drive app folder, ${fmtSize(total)} in total.</p>${rows.join("") || '<p class="small muted">Nothing stored.</p>'}${cloudCache.error ? `<p class="small" style="color:var(--seal)">${esc(cloudCache.error)}</p>` : ""}<div class="row mt-s">${counts.backup ? `<button class="btn sm" data-act="sync-del-group" data-g="backup">Delete all ${counts.backup} backups</button>` : ""}${counts.ds ? `<button class="btn sm" data-act="sync-del-group" data-g="ds">Delete all datasets</button>` : ""}</div>`;
+  }
+  A["sync-cloud"] = () => loadCloud();
+  A["sync-del-file"] = async el => {
+    const ok = await dialogAsk({ title: "Delete from Google Drive?", message: `“${el.dataset.name}” will be permanently removed from your Drive app folder. Data on this device is not touched.`, okLabel: "Delete", danger: true });
+    if (!ok) return;
+    try {
+      for (const id of el.dataset.ids.split(",")) await deleteFile(id);
+      backupsCache = null;
+      if (typeof Mirror !== "undefined") Mirror.reset();
+      toast("Deleted");
+      await loadCloud();
+    } catch (e) {
+      toast("Could not delete: " + (e.message || "error"));
+    }
+  };
+  A["sync-del-group"] = async el => {
+    const g = el.dataset.g;
+    const ok = await dialogAsk({ title: g === "ds" ? "Delete all datasets?" : "Delete all backups?", message: g === "ds" ? "The dataset copies are removed from Drive. The app will fetch them from the original sources as before." : "All dated backups are removed from Drive. Your synced progress is kept.", okLabel: "Delete", danger: true });
+    if (!ok) return;
+    try {
+      const groups = groupFiles(cloudCache ? cloudCache.files : await listFiles("trashed = false")).filter(x => x.kind === g);
+      for (const x of groups) for (const id of x.ids) await deleteFile(id);
+      backupsCache = null;
+      if (typeof Mirror !== "undefined") Mirror.reset();
+      toast("Deleted");
+      await loadCloud();
+    } catch (e) {
+      toast("Could not delete: " + (e.message || "error"));
+    }
+  };
+  api.drive = {
+    ready: async () => {
+      if (!st.on) return false;
+      try {
+        await getToken(false);
+        return true;
+      } catch (e) {
+        return false;
+      }
+    },
+    list: listFiles,
+    createBytes,
+    updateBytes,
+    downloadBytes,
+    remove: deleteFile,
+    reloadCloud: () => (cloudCache ? loadCloud() : null)
+  };
   api.render = () => {
     if (!backupsCache) listBackups().then(() => render()).catch(() => {});
     render();
