@@ -3,6 +3,8 @@ const Sync = (() => {
   const SCOPE = "https://www.googleapis.com/auth/drive.appdata";
   const MAIN = "hsk-hub-sync.json";
   const BK = "hsk-hub-backup-";
+  const BK_FILE = "hsk-hub-backup.json";
+  const DEFAULT_WORKER = "https://hsk-hub-auth.mchan448.workers.dev";
   const STATE_KEY = "hsk_hub_sync";
   const CID_KEY = "hsk_hub_gcid";
   const DEV_KEY = "hsk_hub_device";
@@ -10,6 +12,7 @@ const Sync = (() => {
   const UPLOAD = "https://www.googleapis.com/upload/drive/v3";
   const TOMB_TTL = 120 * DAY;
   const KEEP_REMOTE_BACKUPS = 7;
+  const BACKUP_GAP = 15 * 60 * 1000;
   const KEEP_LOCAL_SNAPSHOTS = 5;
   const LOCAL_ONLY_SETTINGS = ["voiceURI"];
   const api = {};
@@ -23,8 +26,9 @@ const Sync = (() => {
   const WORKER_KEY = "hsk_hub_worker";
   const workerUrl = () => {
     const own = store.get(WORKER_KEY, "");
+    if (own === "off") return "";
     const cfg = window.HSK_CONFIG && window.HSK_CONFIG.authWorkerUrl ? window.HSK_CONFIG.authWorkerUrl : "";
-    return String(own || cfg || "").trim().replace(/\/+$/, "");
+    return String(own || cfg || DEFAULT_WORKER || "").trim().replace(/\/+$/, "");
   };
   const persistent = () => !!workerUrl();
   const b64url = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -101,7 +105,10 @@ const Sync = (() => {
   let armed = false;
   let lastGesture = 0;
   let retryMs = 0;
-  let backupsCache = null;
+  let backupInfo = null;
+  let infoLoading = false;
+  let pointsCache = null;
+  let tab = "overview";
   let e403 = false;
   let scopeMissing = false;
 
@@ -768,38 +775,28 @@ const Sync = (() => {
     return true;
   }
 
-  async function remoteBackup(payload) {
-    const today = todayKey();
-    const name = `${BK}${today}.json`;
+  async function remoteBackup(payload, manual) {
     const h = await payloadHash(payload);
-    const files = await listFiles(`name contains '${BK}' and trashed = false`);
-    const seen = new Set();
-    const unique = [];
-    for (const f of files) {
-      if (seen.has(f.name)) await deleteFile(f.id);
-      else {
-        seen.add(f.name);
-        unique.push(f);
-      }
+    const files = await listFiles(`name contains 'hsk-hub-backup' and trashed = false`);
+    const mains = files.filter(f => f.name === BK_FILE);
+    const legacy = files.filter(f => f.name !== BK_FILE);
+    const main = mains[0];
+    for (const extra of mains.slice(1)) await deleteFile(extra.id);
+    const counts = { s: Object.keys(payload.srs || {}).length, d: Object.keys(payload.deck || {}).length, k: Object.values(payload.links || {}).filter(l => !l.del && !l.hide).length };
+    const prev = main && main.appProperties ? main.appProperties : null;
+    let result = "saved";
+    if (prev && prev.h === h) result = "unchanged";
+    else if (prev && !manual && num(prev.s) >= 20 && counts.s < num(prev.s) * 0.5) result = "protected";
+    else {
+      const props = { h, s: String(counts.s), d: String(counts.d), k: String(counts.k), at: String(Date.now()) };
+      if (main) await updateFile(main.id, payload, props);
+      else await createFile(BK_FILE, payload, props);
     }
-    const sorted = unique.slice().sort((a, b) => (a.name < b.name ? 1 : -1));
-    const latest = sorted[0];
-    if (latest && latest.appProperties && latest.appProperties.h === h) {
-      st.backupDay = today;
-      saveState();
-      return "unchanged";
-    }
-    const same = unique.find(f => f.name === name);
-    if (same) await updateFile(same.id, payload, { h });
-    else await createFile(name, payload, { h });
-    const names = new Set(unique.map(f => f.name));
-    names.add(name);
-    const keep = new Set(Array.from(names).sort().reverse().slice(0, KEEP_REMOTE_BACKUPS));
-    for (const f of unique) if (!keep.has(f.name)) await deleteFile(f.id);
-    st.backupDay = today;
+    if (result !== "protected") for (const f of legacy) await deleteFile(f.id);
+    st.backupAt = Date.now();
     saveState();
-    backupsCache = null;
-    return "saved";
+    backupInfo = null;
+    return result;
   }
 
   function setStatus(s, msg) {
@@ -857,9 +854,12 @@ const Sync = (() => {
           }
           await DB.kvPut("syncBase", makeBase(res));
           if (info.changed || info.deckDiff || info.settings || info.links) refreshUi(info);
-          if (st.backupDay !== todayKey()) {
+          if (Date.now() - num(st.backupAt) > BACKUP_GAP) {
             try {
               await remoteBackup(payload);
+              st.backupAt = Date.now();
+              saveState();
+              await takeSnapshot(todayKey()).catch(() => {});
             } catch (e) {}
           }
           ok = true;
@@ -1004,7 +1004,7 @@ const Sync = (() => {
       await DB.kvDelete("syncBase");
       st.backupDay = "";
       saveState();
-      backupsCache = null;
+      backupInfo = null;
       toast("Cloud data deleted");
       render();
     } catch (e) {
@@ -1051,29 +1051,33 @@ const Sync = (() => {
     if (st.on) run("restore");
   }
 
-  async function listBackups() {
-    const out = { remote: [], local: [], error: "" };
+  async function loadBackupInfo() {
+    try {
+      const files = await listFiles(`name = '${BK_FILE}' and trashed = false`);
+      const f = files[0];
+      const legacy = (await listFiles(`name contains '${BK}' and trashed = false`)).length;
+      backupInfo = f ? { id: f.id, at: num(f.appProperties && f.appProperties.at) || Date.parse(f.modifiedTime) || 0, size: num(f.size), s: num(f.appProperties && f.appProperties.s), d: num(f.appProperties && f.appProperties.d), k: num(f.appProperties && f.appProperties.k), legacy } : { none: true, legacy };
+    } catch (e) {
+      backupInfo = { error: e.message || "Could not read Drive" };
+    }
+    render();
+  }
+  async function localPoints() {
+    const out = [];
     const keys = (await DB.kvKeys("snap:")).sort().reverse();
     for (const k of keys) {
       const p = await DB.kvGet(k);
-      if (p && p.srs) out.local.push({ key: k, label: k.slice(5), srs: Object.keys(p.srs).length, deck: Object.keys(p.deck || {}).length });
+      if (p && p.srs) out.push({ key: k, label: k.slice(5), srs: Object.keys(p.srs).length, deck: Object.keys(p.deck || {}).length });
     }
-    if (st.on) {
-      try {
-        const files = await listFiles(`name contains '${BK}' and trashed = false`);
-        out.remote = files.sort((a, b) => (a.name < b.name ? 1 : -1)).map(f => ({ id: f.id, label: f.name.replace(BK, "").replace(".json", ""), size: num(f.size) }));
-      } catch (e) {
-        out.error = e.message || "Could not list backups";
-      }
-    }
-    backupsCache = out;
-    return out;
+    pointsCache = out;
+    render();
   }
-  async function restoreRemote(id) {
-    const ok = await dialogAsk({ title: "Restore this backup?", message: "Your current progress on this device is replaced by the backup, then synced to your other devices. A local snapshot is kept first.", okLabel: "Restore", danger: true });
+  async function restoreRemoteBackup() {
+    if (!backupInfo || !backupInfo.id) return toast("There is no backup in Drive yet");
+    const ok = await dialogAsk({ title: "Restore the Drive backup?", message: "Your progress on this device is replaced by the backup, then synced to your other devices. A snapshot of what you have now is kept on this device first.", okLabel: "Restore", danger: true });
     if (!ok) return;
     try {
-      const p = await downloadJson(id);
+      const p = await downloadJson(backupInfo.id);
       await takeSnapshot("pre-restore");
       adopt(p);
       toast("Backup restored");
@@ -1082,25 +1086,24 @@ const Sync = (() => {
     }
   }
   async function restoreLocal(key) {
-    const ok = await dialogAsk({ title: "Restore this snapshot?", message: "Your current progress on this device is replaced by the snapshot.", okLabel: "Restore", danger: true });
+    const ok = await dialogAsk({ title: "Restore this restore point?", message: "Your progress on this device is replaced by this restore point, then synced to your other devices.", okLabel: "Restore", danger: true });
     if (!ok) return;
     const p = await DB.kvGet(key);
-    if (!p) return toast("Snapshot not found");
+    if (!p) return toast("Restore point not found");
     await takeSnapshot("pre-restore");
     adopt(p);
-    toast("Snapshot restored");
+    toast("Restore point applied");
   }
   async function backupNow() {
     if (!st.on) return;
     try {
       setStatus("syncing");
       await getToken(false);
-      const r = await remoteBackup(snapshot());
+      const r = await remoteBackup(snapshot(), true);
       await takeSnapshot(todayKey());
       setStatus("idle", "");
-      toast(r === "unchanged" ? "Nothing has changed since the last backup" : "Backup saved to Google Drive");
-      backupsCache = null;
-      render();
+      toast(r === "unchanged" ? "The Drive backup already matches your progress" : "Drive backup updated");
+      await loadBackupInfo();
     } catch (e) {
       setStatus("error", e.message || "Backup failed");
     }
@@ -1130,50 +1133,89 @@ const Sync = (() => {
     el.title = st.email ? `Google account: ${st.email}` : "";
   }
 
+  const fmtSize = n => (n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : n > 0 ? Math.max(1, Math.round(n / 1024)) + " KB" : "0 KB");
+  const when = t => (t ? new Date(t).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "never");
+  const statusText = () => ({ idle: "Up to date", syncing: "Syncing…", error: "Problem", offline: "Offline", auth: "Sign-in needed", off: "Not connected" }[status] || "");
+  const tone = () => ({ idle: "ok", syncing: "info", error: "bad", offline: "warn", auth: "bad" }[status] || "");
+  const tile = (title, value, sub, t) => `<div class="gs-tile ${t || ""}"><span class="gs-k">${title}</span><b class="gs-v">${value}</b><span class="gs-s">${sub}</span></div>`;
+  const longOn = () => persistent() && !!store.get(RT_KEY, "");
+
+  function diagHTML() {
+    const log = store.get("hsk_hub_dbg", []);
+    return `<details class="gs-fold"><summary>Sign-in details</summary><p class="small muted">Stays signed in: ${longOn() ? "yes" : persistent() ? "helper ready, sign in again" : "no helper"} · Method: ${useRedirect() ? "full page" : "pop-up"} · Installed app: ${isStandalone() ? "yes" : "no"} · Version: ${typeof APP_VERSION !== "undefined" ? APP_VERSION : "?"}</p><p class="small muted">Return address: <code>${esc(redirectUri())}</code></p><p class="small muted">Helper: <code>${esc(workerUrl() || "none")}</code></p>${log.map(l => `<p class="tiny muted">${new Date(l.t).toLocaleTimeString()} · ${esc(l.kind)} · ${esc(l.detail)}</p>`).join("")}</details>`;
+  }
+
+  function setupHTML() {
+    const cid = clientId();
+    const own = store.get(WORKER_KEY, "");
+    const step = (n, done, title, body) => `<li class="gs-step ${done ? "done" : ""}"><span class="gs-n">${done ? ico("check") : n}</span><div class="grow" style="min-width:0"><b>${title}</b>${body}</div></li>`;
+    const s1 = cid
+      ? `<span class="d">Saved. ${store.get(CID_KEY, "") ? `<button class="btn sm ghost" data-act="sync-clear-cid">Change</button>` : ""}</span>`
+      : `<span class="d">Paste the client ID of your Google Cloud web application.</span><div class="row mt-s"><input class="input grow" id="sync-cid" placeholder="123456789-abc.apps.googleusercontent.com" aria-label="Google client ID" autocomplete="off" spellcheck="false"><button class="btn primary" data-act="sync-save-cid">Save</button></div>`;
+    const s2 = `<span class="d">${persistent() ? "Ready. Sign-in will last instead of expiring every hour." : "Optional. Keeps you signed in."}</span><p class="tiny muted" style="word-break:break-all">${esc(workerUrl() || "")}</p><details class="gs-fold"><summary>Use a different helper</summary><div class="row mt-s"><input class="input grow" id="sync-worker" placeholder="https://hsk-hub-auth.yourname.workers.dev" aria-label="Sign-in helper address" autocomplete="off" spellcheck="false"><button class="btn" data-act="sync-save-worker">Check and save</button></div>${own ? `<button class="btn sm ghost mt-s" data-act="sync-clear-worker">Back to the default helper</button>` : ""}${own !== "off" ? `<button class="btn sm ghost mt-s" data-act="sync-off-worker">Do not use a helper</button>` : ""}</details>`;
+    const s3 = `<div class="row mt-s"><button class="btn primary" data-act="sync-connect" ${cid ? "" : "disabled"}>${ico("globe")}Sign in with Google</button>${isStandalone() ? "" : `<button class="btn ghost" data-act="sync-mode" data-m="${st.mode === "redirect" ? "popup" : "redirect"}">${st.mode === "redirect" ? "Use pop-up sign-in" : "Use full-page sign-in"}</button>`}</div>`;
+    return `<p class="small muted">Keep your progress, saved words and settings in sync on every device, with a backup and copies of the datasets stored in a hidden folder of your own Google Drive. Only HSK Hub can open that folder.</p><ol class="gs-steps">${step(1, !!cid, "Google client ID", s1)}${step(2, persistent(), "Stay-signed-in helper", s2)}${step(3, false, "Sign in", s3)}</ol>${st.err ? `<p class="small mt-s" style="color:var(--seal)">${esc(st.err)}</p>` : ""}<details class="gs-fold"><summary>Google Cloud setup help</summary><p class="small muted">In Google Cloud, create a Web application OAuth client, enable the Google Drive API, and add these under the client. Authorized JavaScript origin: <code>${esc(location.origin)}</code>. Authorized redirect URI: <code>${esc(redirectUri())}</code></p></details>${diagHTML()}`;
+  }
+
+  function overviewHTML() {
+    const bk = backupInfo && backupInfo.at ? when(backupInfo.at) : st.backupAt ? when(st.backupAt) : "Not yet";
+    let alert = "";
+    if (status === "auth" || needAuth) alert = `<div class="gs-alert bad"><span>Your Google sign-in expired.</span><button class="btn sm primary" data-act="sync-reauth">Sign in again</button></div>`;
+    else if (persistent() && !longOn()) alert = `<div class="gs-alert warn"><span>The stay-signed-in helper is ready. Sign in once more on this device to turn it on.</span><button class="btn sm primary" data-act="sync-reauth">Sign in</button></div>`;
+    return `${alert}<div class="gs-tiles">${tile("Sync", statusText(), "Last sync " + ago(st.last), tone())}${tile("Stay signed in", longOn() ? "On" : "Off", longOn() ? "Renews by itself" : "Asks every hour", longOn() ? "ok" : "warn")}${tile("Drive backup", esc(bk), "One file, overwritten", backupInfo && backupInfo.at ? "ok" : "")}${tile("Datasets", (st.dsCount || 0) + " in Drive", "Used if sources fail", st.dsCount ? "ok" : "")}</div>${st.err && !alert ? `<p class="small" style="color:var(--seal)">${esc(st.err)}</p>` : ""}<div class="setting"><div><b>Automatic sync</b><span class="d">A few seconds after changes, when you return to the app, and every few minutes.</span></div><label class="switch"><input type="checkbox" data-act="sync-auto" ${st.auto ? "checked" : ""} aria-label="Automatic sync"><span></span></label></div><div class="row mt"><button class="btn" data-act="sync-disconnect">Sign out of Google</button></div>${diagHTML()}`;
+  }
+
+  function backupHTML() {
+    const b = backupInfo;
+    let facts;
+    if (!b) facts = '<p class="small muted">Reading Drive…</p>';
+    else if (b.error) facts = `<p class="small" style="color:var(--seal)">${esc(b.error)}</p>`;
+    else if (b.none) facts = '<p class="small muted">There is no backup in Drive yet. Tap Back up now.</p>';
+    else facts = `<dl class="gs-facts"><div><dt>Last updated</dt><dd>${esc(when(b.at))}</dd></div><div><dt>Review cards</dt><dd>${b.s.toLocaleString()}</dd></div><div><dt>Saved words</dt><dd>${b.d.toLocaleString()}</dd></div><div><dt>Word-map links</dt><dd>${b.k.toLocaleString()}</dd></div><div><dt>File size</dt><dd>${fmtSize(b.size)}</dd></div></dl>`;
+    const legacy = b && b.legacy ? `<p class="tiny muted">${b.legacy} older dated backup file${b.legacy === 1 ? "" : "s"} will be removed on the next backup.</p>` : "";
+    const pts = pointsCache ? (pointsCache.length ? pointsCache.map(r => `<div class="setting"><div><b>${esc(r.label)}</b><span class="d">${r.srs.toLocaleString()} review cards · ${r.deck.toLocaleString()} saved words</span></div><button class="btn sm" data-act="sync-restore-local" data-key="${esc(r.key)}">Restore</button></div>`).join("") : '<p class="small muted">None yet.</p>') : '<p class="small muted">Loading…</p>';
+    return `<div class="gs-card"><h3 class="gs-h">Backup in Google Drive</h3><p class="small muted">There is a single backup file. Each new backup overwrites the old one, so it always holds your latest progress. It updates by itself after changes, at most every 15 minutes. A backup that would suddenly shrink your progress is refused.</p>${facts}${legacy}<div class="row mt"><button class="btn primary" data-act="sync-backup-now">Back up now</button><button class="btn" data-act="sync-restore" ${b && b.id ? "" : "disabled"}>Restore from this backup</button></div></div><details class="gs-fold" ${pointsCache && pointsCache.length ? "" : ""}><summary>Restore points on this device${pointsCache ? ` (${pointsCache.length})` : ""}</summary><p class="tiny muted">Automatic safety copies kept only on this device, one per day for the last ${KEEP_LOCAL_SNAPSHOTS} days.</p>${pts}</details>`;
+  }
+
+  function storageHTML() {
+    if (!cloudCache) return '<p class="small muted">Reading Drive…</p>';
+    const groups = groupFiles(cloudCache.files);
+    const total = groups.reduce((a, g) => a + g.size, 0);
+    const prog = groups.filter(g => g.kind === "sync");
+    const back = groups.filter(g => g.kind === "backup");
+    const ds = groups.filter(g => g.kind === "ds");
+    const other = groups.filter(g => g.kind === "other");
+    const row = (g, label) => `<div class="setting"><div><b>${esc(g.name)}</b><span class="d">${label} · ${fmtSize(g.size)}${g.time ? " · " + esc(new Date(g.time).toLocaleDateString()) : ""}</span></div><button class="btn sm danger" data-act="sync-del-file" data-ids="${esc(g.ids.join(","))}" data-name="${esc(g.name)}">Delete</button></div>`;
+    const dsSize = ds.reduce((a, g) => a + g.size, 0);
+    return `<p class="small muted">${fmtSize(total)} used in the hidden HSK Hub folder of your Drive.</p>${prog.map(g => row(g, "Synced progress")).join("")}${back.map(g => row(g, "Backup")).join("")}<div class="setting"><div><b>Dataset copies</b><span class="d">${ds.length} dataset${ds.length === 1 ? "" : "s"} · ${fmtSize(dsSize)}</span></div>${ds.length ? `<button class="btn sm danger" data-act="sync-del-group" data-g="ds">Delete all</button>` : ""}</div>${ds.length ? `<details class="gs-fold"><summary>Show datasets</summary>${ds.map(g => row(g, "Dataset")).join("")}</details>` : ""}${other.map(g => row(g, "Other")).join("")}${cloudCache.error ? `<p class="small" style="color:var(--seal)">${esc(cloudCache.error)}</p>` : ""}<div class="row mt"><button class="btn danger" data-act="sync-delete-cloud">Delete everything in Drive</button></div>`;
+  }
+
   function render() {
     const box = $("#sync-card");
     if (!box || box.closest("[hidden]")) return;
-    const cid = clientId();
-    let body = "";
-    if (!st.on) {
-      body = `<p class="small muted">Sign in with Google to keep your progress in sync across phone, tablet and computer. Data is stored in a hidden app folder in your own Google Drive that only HSK Hub can open.</p>`;
-      if (!cid) {
-        body += `<div class="setting"><div><b>Google client ID</b><span class="d">Create a free OAuth client (Web application) in Google Cloud, add this site's address as an authorized JavaScript origin, then paste the client ID.</span></div></div><div class="row"><input class="input grow" id="sync-cid" placeholder="123456789-abc.apps.googleusercontent.com" aria-label="Google client ID" autocomplete="off" spellcheck="false"><button class="btn primary" data-act="sync-save-cid">Save</button></div>`;
-      } else {
-        body += `<div class="row mt"><button class="btn primary" data-act="sync-connect">${ico("globe")}Sign in with Google</button>${isStandalone() ? "" : `<button class="btn" data-act="sync-mode" data-m="${st.mode === "redirect" ? "popup" : "redirect"}">${st.mode === "redirect" ? "Use pop-up sign-in" : "Use full-page sign-in"}</button>`}${store.get(CID_KEY, "") ? `<button class="btn ghost" data-act="sync-clear-cid">Change client ID</button>` : ""}</div>`;
-      }
-      if (cid && !persistent()) body += `<div class="setting"><div><b>Stay-signed-in helper (optional)</b><span class="d">Paste your Cloudflare Worker address so Google sign-in lasts instead of expiring hourly.</span></div></div><div class="row"><input class="input grow" id="sync-worker" placeholder="https://hsk-hub-auth.yourname.workers.dev" aria-label="Sign-in helper address" autocomplete="off" spellcheck="false"><button class="btn" data-act="sync-save-worker">Save</button></div>`;
-      if (cid && persistent() && store.get(WORKER_KEY, "")) body += `<p class="small muted mt-s">Stay-signed-in helper is on. <button class="btn sm ghost" data-act="sync-clear-worker">Remove</button></p>`;
-      if (cid) body += `<p class="small muted mt-s">Sign-in opens Google in this window and returns here. In Google Cloud, add this exact address under Authorized redirect URIs:</p><p class="small"><code>${esc(redirectUri())}</code></p>`;
-      if (st.err) body += `<p class="small mt-s" style="color:var(--seal)">${esc(st.err)}</p>`;
-    } else {
-      const label = { idle: "Up to date", syncing: "Syncing…", error: "Sync failed, retrying", offline: "Waiting for connection", auth: "Sign in again to resume", off: "" }[status] || "";
-      const helperRow = persistent() ? "" : `<div class="setting"><div><b>Stay signed in: off</b><span class="d">Google sign-in expires every hour, so the app asks you to sign in again. Paste your Cloudflare Worker address to fix this.</span></div></div><div class="row"><input class="input grow" id="sync-worker" placeholder="https://hsk-hub-auth.yourname.workers.dev" aria-label="Sign-in helper address" autocomplete="off" spellcheck="false"><button class="btn primary" data-act="sync-save-worker">Save and test</button></div>`;
-      body = `${helperRow}<div class="setting"><div style="display:flex;gap:.7rem;align-items:center">${st.picture ? `<img src="${esc(st.picture)}" alt="" width="36" height="36" style="border-radius:50%" referrerpolicy="no-referrer">` : ""}<div><b>${esc(st.name || st.email || "Google account")}</b><span class="d">${esc(st.email)}</span></div></div><span class="chip ${status === "idle" ? "jade" : ""}">${esc(label)}</span></div>
-${persistent() && !store.get(RT_KEY, "") && !(status === "auth" || needAuth) ? `<div class="setting"><div><b>Stay signed in</b><span class="d">Sign in once more on this device to keep syncing without hourly sign-ins.</span></div><button class="btn primary" data-act="sync-reauth">Sign in</button></div>` : ""}${status === "auth" || needAuth ? `<div class="setting"><div><b>Sign-in needed</b><span class="d">Your Google sign-in expired. Tap to continue syncing.</span></div><button class="btn primary" data-act="sync-reauth">Sign in again</button></div>` : ""}
-<div class="setting"><div><b>Last sync</b><span class="d">${esc(ago(st.last))}${st.err ? ` · ${esc(st.err)}` : ""}</span></div><button class="btn" data-act="sync-now" ${status === "syncing" ? "disabled" : ""}>${ico("repeat")}Sync now</button></div>
-<div class="setting"><div><b>Automatic sync</b><span class="d">Sync a few seconds after changes, when you return to the app and every few minutes.</span></div><label class="switch"><input type="checkbox" data-act="sync-auto" ${st.auto ? "checked" : ""} aria-label="Automatic sync"><span></span></label></div>
-<div class="setting"><div><b>Backups</b><span class="d">A daily copy is kept in Drive (last ${KEEP_REMOTE_BACKUPS}) and on this device (last ${KEEP_LOCAL_SNAPSHOTS}).</span></div><div class="row"><button class="btn" data-act="sync-backup-now">Back up now</button><button class="btn" data-act="sync-list">Show backups</button></div></div>
-<div id="sync-backups">${backupsHTML()}</div>
-<div class="setting"><div><b>Datasets in Drive</b><span class="d">Keep copies of the dictionary, grammar and sentence datasets in your Drive so the app still works if the original websites go offline.</span></div><div class="row"><button class="btn" data-act="mir-backup">Back up datasets</button></div></div>
-<label class="small muted" style="display:flex;gap:.5rem;align-items:center"><input type="checkbox" id="mir-strokes"> Include stroke-order data for HSK 1–3 characters (larger)</label>
-<p class="small muted" id="mir-status" aria-live="polite"></p>
-<div class="setting"><div><b>Cloud storage</b><span class="d">See and delete what HSK Hub keeps in your Drive.</span></div><button class="btn" data-act="sync-cloud">Manage</button></div>
-<div id="cloud-list">${cloudHTML()}</div>
-<div class="row mt"><button class="btn" data-act="sync-disconnect">Sign out</button><button class="btn danger" data-act="sync-delete-cloud">Delete cloud data</button></div>`;
+    let inner;
+    if (!st.on) inner = setupHTML();
+    else {
+      const avatar = st.picture ? `<img src="${esc(st.picture)}" alt="" width="40" height="40" referrerpolicy="no-referrer">` : `<span class="gs-avatar">${esc((st.name || st.email || "G").slice(0, 1).toUpperCase())}</span>`;
+      const tabs = [["overview", "Overview"], ["backup", "Backup"], ["datasets", "Datasets"], ["storage", "Storage"]];
+      const body = tab === "backup" ? backupHTML() : tab === "datasets" ? '<div id="gs-ds"><p class="small muted">Loading…</p></div>' : tab === "storage" ? storageHTML() : overviewHTML();
+      inner = `<div class="gs-head"><div class="gs-account">${avatar}<div style="min-width:0"><b>${esc(st.name || "Google account")}</b><span class="d">${esc(st.email || "")}</span></div></div><div class="gs-head-actions"><span class="gs-pill ${tone()}">${statusText()}</span><button class="btn sm" data-act="sync-now" ${status === "syncing" ? "disabled" : ""}>${ico("repeat")}Sync now</button></div></div><div class="gs-tabs" role="tablist">${tabs.map(([id, label]) => `<button role="tab" class="gs-tab ${tab === id ? "on" : ""}" aria-selected="${tab === id}" data-act="sync-tab" data-t="${id}">${label}</button>`).join("")}</div><div class="gs-panel" role="tabpanel">${body}</div>`;
     }
-    const log = store.get("hsk_hub_dbg", []);
-    const diag = `<details class="mt"><summary class="small muted">Sign-in details</summary><p class="small muted">Stays signed in: ${persistent() ? (store.get(RT_KEY, "") ? "yes" : "helper set, sign in again") : "no helper"} · Method: ${useRedirect() ? "full page" : "pop-up"} · Installed app: ${isStandalone() ? "yes" : "no"} · Version: ${typeof APP_VERSION !== "undefined" ? APP_VERSION : "?"}</p><p class="small muted">Return address: <code>${esc(redirectUri())}</code></p>${log.map(l => `<p class="tiny muted">${new Date(l.t).toLocaleTimeString()} · ${esc(l.kind)} · ${esc(l.detail)}</p>`).join("")}</details>`;
-    box.innerHTML = `<h2 class="sec">Google sync &amp; backup</h2>${body}${diag}`;
+    box.innerHTML = `<h2 class="sec">Google sync &amp; backup</h2>${inner}`;
+    if (st.on && tab === "datasets") loadModule("mirror").then(() => Mirror.renderPanel(), () => {});
+    if (st.on && (tab === "overview" || tab === "backup") && backupInfo === null && !infoLoading) {
+      infoLoading = true;
+      loadBackupInfo().finally(() => (infoLoading = false));
+    }
   }
-  function backupsHTML() {
-    const b = backupsCache;
-    if (!b) return "";
-    const rows = [];
-    b.remote.forEach(r => rows.push(`<div class="setting"><div><b>Drive · ${esc(r.label)}</b><span class="d">${r.size ? Math.round(r.size / 1024) + " KB" : ""}</span></div><button class="btn sm" data-act="sync-restore" data-id="${esc(r.id)}">Restore</button></div>`));
-    b.local.forEach(r => rows.push(`<div class="setting"><div><b>This device · ${esc(r.label)}</b><span class="d">${r.srs} review cards · ${r.deck} saved</span></div><button class="btn sm" data-act="sync-restore-local" data-key="${esc(r.key)}">Restore</button></div>`));
-    if (b.error) rows.push(`<p class="small" style="color:var(--seal)">${esc(b.error)}</p>`);
-    return rows.length ? rows.join("") : `<p class="small muted">No backups yet.</p>`;
+
+  function enterTab() {
+    if (!st.on) return;
+    if (tab === "overview" || tab === "backup") {
+      if (!backupInfo) loadBackupInfo();
+      if (tab === "backup") localPoints();
+    } else if (tab === "storage") loadCloud();
+    render();
   }
 
   A["sync-save-cid"] = () => {
@@ -1199,6 +1241,11 @@ ${persistent() && !store.get(RT_KEY, "") && !(status === "auth" || needAuth) ? `
     toast(st.on ? "Helper works. Tap Sign in once more to stay signed in." : "Helper works. Now sign in with Google.");
     render();
   };
+  A["sync-off-worker"] = () => {
+    store.set(WORKER_KEY, "off");
+    store.remove(RT_KEY);
+    render();
+  };
   A["sync-clear-worker"] = () => {
     store.remove(WORKER_KEY);
     store.remove(RT_KEY);
@@ -1219,19 +1266,12 @@ ${persistent() && !store.get(RT_KEY, "") && !(status === "auth" || needAuth) ? `
   A["sync-disconnect"] = () => disconnect();
   A["sync-delete-cloud"] = () => deleteCloud();
   A["sync-backup-now"] = () => backupNow();
-  A["sync-list"] = async () => {
-    await listBackups();
-    render();
-  };
-  A["sync-restore"] = el => restoreRemote(el.dataset.id);
   A["sync-restore-local"] = el => restoreLocal(el.dataset.key);
 
   let cloudCache = null;
-  const fmtSize = n => (n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB");
   async function loadCloud() {
     try {
-      const files = await listFiles("trashed = false");
-      cloudCache = { files, error: "" };
+      cloudCache = { files: await listFiles("trashed = false"), error: "" };
     } catch (e) {
       cloudCache = { files: [], error: e.message || "Could not read Drive" };
     }
@@ -1243,32 +1283,27 @@ ${persistent() && !store.get(RT_KEY, "") && !(status === "auth" || needAuth) ? `
     files.forEach(f => {
       const m = /^hsk-hub-ds-(.+?)\.(\d+)of(\d+)\./.exec(f.name);
       if (m) {
-        const g = ds.get(m[1]) || { kind: "ds", name: f.appProperties && f.appProperties.l ? f.appProperties.l : "Dataset " + m[1], ids: [], size: 0, time: f.modifiedTime };
+        const g = ds.get(m[1]) || { kind: "ds", base: m[1], name: f.appProperties && f.appProperties.l ? f.appProperties.l : "Dataset " + m[1], ids: [], size: 0, time: f.modifiedTime };
         g.ids.push(f.id);
         g.size += num(f.size);
         ds.set(m[1], g);
       } else if (f.name === MAIN) groups.push({ kind: "sync", name: "Synced progress", ids: [f.id], size: num(f.size), time: f.modifiedTime });
-      else if (f.name.startsWith(BK)) groups.push({ kind: "backup", name: "Backup " + f.name.replace(BK, "").replace(".json", ""), ids: [f.id], size: num(f.size), time: f.modifiedTime });
+      else if (f.name === BK_FILE || f.name.startsWith(BK)) groups.push({ kind: "backup", name: f.name === BK_FILE ? "Backup" : "Old backup " + f.name.replace(BK, "").replace(".json", ""), ids: [f.id], size: num(f.size), time: f.modifiedTime });
       else groups.push({ kind: "other", name: f.name, ids: [f.id], size: num(f.size), time: f.modifiedTime });
     });
     return groups.concat(Array.from(ds.values()));
   }
-  function cloudHTML() {
-    if (!cloudCache) return "";
-    const groups = groupFiles(cloudCache.files);
-    const total = groups.reduce((a, g) => a + g.size, 0);
-    const label = { sync: "Progress", backup: "Backup", ds: "Dataset", other: "Other" };
-    const rows = groups.sort((a, b) => (a.kind + a.name < b.kind + b.name ? -1 : 1)).map(g => `<div class="setting"><div><b>${esc(g.name)}</b><span class="d">${label[g.kind]} · ${fmtSize(g.size)}${g.time ? " · " + esc(new Date(g.time).toLocaleDateString()) : ""}</span></div><button class="btn sm danger" data-act="sync-del-file" data-ids="${esc(g.ids.join(","))}" data-name="${esc(g.name)}">Delete</button></div>`);
-    const counts = { backup: groups.filter(g => g.kind === "backup").length, ds: groups.filter(g => g.kind === "ds").length };
-    return `<p class="small muted mt">${groups.length} item${groups.length === 1 ? "" : "s"} in your Drive app folder, ${fmtSize(total)} in total.</p>${rows.join("") || '<p class="small muted">Nothing stored.</p>'}${cloudCache.error ? `<p class="small" style="color:var(--seal)">${esc(cloudCache.error)}</p>` : ""}<div class="row mt-s">${counts.backup ? `<button class="btn sm" data-act="sync-del-group" data-g="backup">Delete all ${counts.backup} backups</button>` : ""}${counts.ds ? `<button class="btn sm" data-act="sync-del-group" data-g="ds">Delete all datasets</button>` : ""}</div>`;
-  }
-  A["sync-cloud"] = () => loadCloud();
+  A["sync-tab"] = el => {
+    tab = el.dataset.t;
+    enterTab();
+  };
+  A["sync-restore"] = () => restoreRemoteBackup();
   A["sync-del-file"] = async el => {
     const ok = await dialogAsk({ title: "Delete from Google Drive?", message: `“${el.dataset.name}” will be permanently removed from your Drive app folder. Data on this device is not touched.`, okLabel: "Delete", danger: true });
     if (!ok) return;
     try {
       for (const id of el.dataset.ids.split(",")) await deleteFile(id);
-      backupsCache = null;
+      backupInfo = null;
       if (typeof Mirror !== "undefined") Mirror.reset();
       toast("Deleted");
       await loadCloud();
@@ -1278,12 +1313,13 @@ ${persistent() && !store.get(RT_KEY, "") && !(status === "auth" || needAuth) ? `
   };
   A["sync-del-group"] = async el => {
     const g = el.dataset.g;
-    const ok = await dialogAsk({ title: g === "ds" ? "Delete all datasets?" : "Delete all backups?", message: g === "ds" ? "The dataset copies are removed from Drive. The app will fetch them from the original sources as before." : "All dated backups are removed from Drive. Your synced progress is kept.", okLabel: "Delete", danger: true });
+    const ok = await dialogAsk({ title: "Delete all dataset copies?", message: "The dataset copies are removed from Drive. The app will fetch them from the original sources as before.", okLabel: "Delete", danger: true });
     if (!ok) return;
     try {
       const groups = groupFiles(cloudCache ? cloudCache.files : await listFiles("trashed = false")).filter(x => x.kind === g);
       for (const x of groups) for (const id of x.ids) await deleteFile(id);
-      backupsCache = null;
+      st.dsCount = 0;
+      saveState();
       if (typeof Mirror !== "undefined") Mirror.reset();
       toast("Deleted");
       await loadCloud();
@@ -1309,8 +1345,12 @@ ${persistent() && !store.get(RT_KEY, "") && !(status === "auth" || needAuth) ? `
     reloadCloud: () => (cloudCache ? loadCloud() : null)
   };
   api.render = () => {
-    if (!backupsCache) listBackups().then(() => render()).catch(() => {});
     render();
+    enterTab();
+  };
+  api.note = (k, v) => {
+    st[k] = v;
+    saveState();
   };
   api.wipeIntent = () => {
     wipe = true;

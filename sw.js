@@ -1,4 +1,4 @@
-const VERSION = "c3ac605b09";
+const VERSION = "1f65f1b143";
 const SHELL = `hsk-hub-shell-${VERSION}`;
 const RUNTIME = "hsk-hub-runtime-v1";
 const SHELL_FILES = ["./","index.html","manifest.webmanifest","css/styles.css","js/config.js","js/confuse.js","js/core.js","js/data.js","js/db.js","js/decomp.js","js/level.js","js/mirror.js","js/mock.js","js/offline.js","js/pwa.js","js/quizx.js","js/script.js","js/seg.js","js/semmap.js","js/sync.js","js/translate.js","js/ui.js","js/views.js","js/words.js","js/worker.js","data/function-words.json","data/lookalikes.json","data/semantic.json","icons/apple-touch-icon.png","icons/favicon-32.png","icons/icon-192.png","icons/icon-512.png","icons/icon-maskable-512.png","icons/icon.svg"];

@@ -79,6 +79,7 @@ newPerSession: 10,
 fcDirection: "zh",
 showExamples: true,
 mirrorAuto: false,
+mirrorFallback: true,
 extBreakdown: false
 };
 
@@ -646,6 +647,19 @@ try {
 this.db.transaction("kv", "readwrite").objectStore("kv").put(value, key);
 } catch (e) {}
 },
+async keys() {
+await this.open();
+if (!this.db) return [];
+return new Promise(resolve => {
+try {
+const r = this.db.transaction("kv").objectStore("kv").getAllKeys();
+r.onsuccess = () => resolve((r.result || []).filter(k => typeof k === "string" && /^https?:/.test(k)));
+r.onerror = () => resolve([]);
+} catch (e) {
+resolve([]);
+}
+});
+},
 async all() {
 await this.open();
 if (!this.db) return [];
@@ -680,7 +694,7 @@ resolve();
 const MirrorHook = {
 async get(url, kind) {
 try {
-if (typeof Sync === "undefined" || !Sync.state().on) return null;
+if (typeof Sync === "undefined" || !Sync.state().on || S.settings.mirrorFallback === false) return null;
 await loadModule("mirror");
 return await Mirror.get(url, kind);
 } catch (e) {
