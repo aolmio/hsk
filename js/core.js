@@ -200,8 +200,8 @@ if (!S.stats.days) S.stats.days = {};
 const STORAGE_READY = bootStorage().catch(() => {});
 
 const MODULES = {
-words: ["js/wdata.js", "js/words.js"],
-confuse: ["js/confuse.js"],
+words: ["@WORD_CATS=data/function-words.json", "js/words.js"],
+confuse: ["@LOOKALIKES=data/lookalikes.json", "js/confuse.js"],
 translate: ["js/translate.js"],
 decomp: ["js/decomp.js"],
 quizx: ["js/quizx.js"],
@@ -209,6 +209,28 @@ mirror: ["js/mirror.js"],
 semmap: ["js/semmap.js"],
 mock: ["js/mock.js"]
 };
+async function loadLocalDataset(path, valid) {
+const url = new URL(path, document.baseURI).href;
+const ok = d => d != null && (!valid || valid(d));
+try {
+const res = await fetch(url);
+if (res.ok) {
+const d = await res.json();
+if (ok(d)) {
+idb.set(url, { t: Date.now(), v: d });
+return d;
+}
+}
+} catch (e) {}
+const hit = await idb.get(url);
+if (hit && ok(hit.v)) return hit.v;
+const mirrored = await MirrorHook.get(url, "json");
+if (ok(mirrored)) {
+idb.set(url, { t: Date.now(), v: mirrored });
+return mirrored;
+}
+return null;
+}
 const MODULE_STATE = new Map();
 const MODULE_LOADED = new Set();
 function loadScriptOnce(src) {
@@ -224,7 +246,15 @@ function loadModule(name) {
 const files = MODULES[name];
 if (!files) return Promise.resolve();
 if (MODULE_STATE.has(name)) return MODULE_STATE.get(name);
-const p = files.reduce((chain, f) => chain.then(() => loadScriptOnce(f)), Promise.resolve()).then(() => {
+const step = f => {
+if (f[0] !== "@") return loadScriptOnce(f);
+const [name, path] = f.slice(1).split("=");
+return loadLocalDataset(path, d => d && d.data != null).then(d => {
+if (!d) throw new Error("Could not load " + path);
+window[name] = d.data;
+});
+};
+const p = files.reduce((chain, f) => chain.then(() => step(f)), Promise.resolve()).then(() => {
 MODULE_LOADED.add(name);
 }, err => {
 MODULE_STATE.delete(name);

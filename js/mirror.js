@@ -196,7 +196,7 @@ const Mirror = (() => {
         setMsg(`Copying to Drive ${n} of ${entries.length}: ${labelOf(e.url)}`);
         try {
           const kind = typeof e.rec.v === "string" ? "text" : "json";
-          const r = await put(baseOf(e.url), labelOf(e.url), { url: e.url, kind, t: Date.now(), data: e.rec.v });
+          const r = await put(baseOf(e.url), labelOf(e.url), { url: e.url, kind, t: Date.now(), data: e.rec.v }, e.url.startsWith(location.origin));
           counts[r === "exists" ? "exists" : "saved"]++;
         } catch (err) {
           counts.failed++;
@@ -237,6 +237,82 @@ const Mirror = (() => {
     }
   }
 
+  async function restoreBase(base) {
+    const obj = await read(base);
+    if (!obj || obj.data == null) return 0;
+    if (base === "strokes") {
+      strokeMap = obj.data;
+      let n = 0;
+      for (const ch of Object.keys(obj.data)) {
+        await idb.set(STROKE_URL(ch), { t: Date.now(), v: obj.data[ch] });
+        n++;
+      }
+      return n;
+    }
+    if (!obj.url) return 0;
+    await idb.set(obj.url, { t: Date.now(), v: obj.data });
+    return 1;
+  }
+  async function applyRestored() {
+    try {
+      for (let l = 1; l <= 7; l++) {
+        await loadVocabLevel(l).catch(() => {});
+        if (l <= 6) await loadGrammar(l).catch(() => {});
+      }
+      await loadPhrases().catch(() => {});
+      if (S.corpusState === "idle") ensureCorpus();
+    } catch (e) {}
+  }
+  async function restoreAll() {
+    if (running) return;
+    if (!(await Sync.drive.ready())) {
+      toast("Sign in to Google first");
+      return;
+    }
+    running = true;
+    try {
+      setMsg("Reading your Drive copies…");
+      const idx = await loadIndex(true);
+      const bases = Array.from(idx.keys());
+      if (!bases.length) {
+        setMsg("No dataset copies found in Drive. Use Back up datasets first.");
+        return;
+      }
+      let done = 0;
+      for (const b of bases) {
+        done++;
+        setMsg(`Restoring ${done} of ${bases.length}…`);
+        try {
+          await restoreBase(b);
+        } catch (e) {}
+      }
+      setMsg("Applying restored data…");
+      await applyRestored();
+      setMsg(`Restored ${bases.length} dataset${bases.length === 1 ? "" : "s"} from Drive. They are now saved on this device.`);
+      toast("Datasets restored from Drive");
+    } catch (e) {
+      setMsg("Stopped: " + (e.message || "error"));
+    } finally {
+      running = false;
+    }
+  }
+  A["mir-restore"] = () => restoreAll();
+  A["mir-restore-one"] = async el => {
+    if (running) return;
+    if (!(await Sync.drive.ready())) return toast("Sign in to Google first");
+    running = true;
+    try {
+      await loadIndex(true);
+      const n = await restoreBase(el.dataset.base);
+      toast(n ? "Restored from Drive" : "Nothing to restore");
+      await applyRestored();
+    } catch (e) {
+      toast("Could not restore: " + (e.message || "error"));
+    } finally {
+      running = false;
+    }
+  };
+  api.restoreAll = restoreAll;
   A["mir-backup"] = () => {
     const box = $("#mir-strokes");
     backupAll(!!(box && box.checked));

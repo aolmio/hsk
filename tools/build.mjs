@@ -7,6 +7,7 @@ const list = dir => readdirSync(join(root, dir)).filter(f => statSync(join(root,
 
 const files = ["./", "index.html", "manifest.webmanifest", "css/styles.css"]
   .concat(list("js").filter(f => f.endsWith(".js")).sort().map(f => `js/${f}`))
+  .concat(list("data").sort().map(f => `data/${f}`))
   .concat(list("icons").sort().map(f => `icons/${f}`));
 
 const hash = createHash("sha256");
