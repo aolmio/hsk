@@ -5,7 +5,7 @@ const Mirror = (() => {
   const STROKE_RE = /hanzi-writer-data@[^/]+\/([^/]+)\.json$/;
   const LOCAL_DATA = ["data/semantic.json", "data/function-words.json", "data/lookalikes.json"];
   const api = {};
-  const panel = { rows: null, msg: "", progress: 0, busy: false, strokes: false };
+  const panel = { rows: null, msg: "", progress: 0, busy: false, report: null };
   let index = null;
   let strokeMap = null;
   const pending = [];
@@ -201,6 +201,10 @@ const Mirror = (() => {
       const e = idx && idx.get(base);
       rows.push({ base, url, title: niceTitle(url), sub: labelOf(url), local: true, drive: !!e, size: e ? e.size : 0 });
     });
+    const strokeKeys = (await idb.keys()).filter(u => STROKE_RE.test(u)).length;
+    const sIdx = idx && idx.get("strokes");
+    if (strokeKeys || sIdx) seen.add("strokes");
+    if (strokeKeys || sIdx) rows.push({ base: "strokes", url: "", title: "Stroke order data", sub: strokeKeys ? `${strokeKeys.toLocaleString()} characters on this device` : "stroke order for every character", local: strokeKeys > 0, drive: !!sIdx, size: sIdx ? sIdx.size : 0, strokes: true });
     if (idx)
       idx.forEach((e, base) => {
         if (seen.has(base)) return;
@@ -216,11 +220,18 @@ const Mirror = (() => {
     const chip = r.drive && r.local ? ["ok", "On device and in Drive"] : r.drive ? ["info", "In Drive only"] : ["warn", "On device only"];
     const acts = [];
     if (r.drive) acts.push(`<button class="btn sm" data-act="mir-restore-one" data-base="${esc(r.base)}">Restore</button>`);
-    if (r.local && !r.drive) acts.push(`<button class="btn sm primary" data-act="mir-put-one" data-url="${esc(r.url)}">Back up</button>`);
+    if (r.local && !r.drive && !r.strokes) acts.push(`<button class="btn sm primary" data-act="mir-put-one" data-url="${esc(r.url)}">Back up</button>`);
+    if (r.strokes && r.local && !r.drive) acts.push(`<button class="btn sm primary" data-act="mir-backup">Back up all</button>`);
     if (r.drive) acts.push(`<button class="btn sm ghost" data-act="mir-del-one" data-base="${esc(r.base)}" aria-label="Delete the Drive copy">${ico("trash")}</button>`);
     return `<div class="gs-ds-row"><div class="grow" style="min-width:0"><b>${esc(r.title)}</b><span class="d" style="word-break:break-all">${esc(r.sub)}${r.size ? " · " + fmt(r.size) : ""}</span></div><span class="gs-chip ${chip[0]}">${chip[1]}</span><div class="row" style="flex-wrap:nowrap">${acts.join("")}</div></div>`;
   }
 
+  function reportHTML() {
+    const r = panel.report;
+    if (!r) return "";
+    const bad = r.filter(x => !x.ok);
+    return `<div class="gs-card"><h3 class="gs-h">Last check ${bad.length ? `· ${bad.length} item${bad.length === 1 ? "" : "s"} missing` : "· nothing missing"}</h3><div class="gs-report">${r.map(x => `<div class="gs-rep ${x.ok ? "ok" : "bad"}"><span class="gs-rep-i" aria-hidden="true">${x.ok ? "✓" : "✗"}</span><div class="grow" style="min-width:0"><b>${esc(x.name)}</b><span class="d">${esc(x.detail || "")}</span></div></div>`).join("")}</div>${bad.length ? '<div class="row mt-s"><button class="btn primary" data-act="mir-backup">Try again for the missing items</button></div>' : ""}</div>`;
+  }
   api.renderPanel = () => {
     const box = $("#gs-ds");
     if (!box) return;
@@ -240,9 +251,9 @@ const Mirror = (() => {
     box.innerHTML = `<div class="gs-card"><h3 class="gs-h">Datasets in Google Drive</h3><p class="small muted">Copies of the dictionary, grammar, sentence and stroke data this app downloads. When an original website cannot be reached, the app reads the copy from your Drive by itself. Restore puts the copies back on this device so you can use them without Drive.</p>
 <div class="gs-meter" aria-hidden="true"><i style="width:${pct}%"></i></div><p class="small"><b>${inDrive}</b> of <b>${rows.length}</b> datasets are in Drive${bytes ? " · " + fmt(bytes) : ""}</p>
 <div class="row"><button class="btn primary" data-act="mir-backup" ${dis}>Back up all datasets</button><button class="btn" data-act="mir-restore" ${dis}>Restore all to this device</button></div>
-<label class="gs-check"><input type="checkbox" id="mir-strokes" ${panel.strokes ? "checked" : ""}> Also include stroke-order data for HSK 1–3 characters (larger)</label>
+<p class="tiny muted">Everything is included: vocabulary and grammar for every level, phrases, example sentences, character structure data, the app's own word data, and stroke order for every character.</p>
 <div class="gs-progress ${panel.busy ? "" : "idle"}"><div class="gs-meter"><i id="mir-bar" style="width:${panel.progress}%"></i></div></div><p class="small" id="mir-status" aria-live="polite">${esc(panel.msg)}</p></div>
-<div class="gs-card"><h3 class="gs-h">Behaviour</h3><div class="setting"><div><b>Use Drive copies when a source is unreachable</b><span class="d">If a download fails and nothing is saved on this device, read the Drive copy instead.</span></div><label class="switch"><input type="checkbox" data-setting="mirrorFallback" data-type="bool" ${S.settings.mirrorFallback !== false ? "checked" : ""} aria-label="Use Drive copies when a source is unreachable"><span></span></label></div><div class="setting"><div><b>Copy new downloads to Drive automatically</b><span class="d">Uses extra data, so best on Wi-Fi.</span></div><label class="switch"><input type="checkbox" data-setting="mirrorAuto" data-type="bool" ${S.settings.mirrorAuto ? "checked" : ""} aria-label="Copy new downloads to Drive automatically"><span></span></label></div></div>
+${reportHTML()}<div class="gs-card"><h3 class="gs-h">Behaviour</h3><div class="setting"><div><b>Use Drive copies when a source is unreachable</b><span class="d">If a download fails and nothing is saved on this device, read the Drive copy instead.</span></div><label class="switch"><input type="checkbox" data-setting="mirrorFallback" data-type="bool" ${S.settings.mirrorFallback !== false ? "checked" : ""} aria-label="Use Drive copies when a source is unreachable"><span></span></label></div><div class="setting"><div><b>Copy new downloads to Drive automatically</b><span class="d">Uses extra data, so best on Wi-Fi.</span></div><label class="switch"><input type="checkbox" data-setting="mirrorAuto" data-type="bool" ${S.settings.mirrorAuto ? "checked" : ""} aria-label="Copy new downloads to Drive automatically"><span></span></label></div></div>
 <div class="gs-card"><h3 class="gs-h">All datasets (${rows.length})</h3>${rows.map(rowHTML).join("") || '<p class="small muted">Nothing downloaded yet. Tap Back up all datasets to download everything now and copy it to Drive.</p>'}</div>`;
   };
 
@@ -257,87 +268,118 @@ const Mirror = (() => {
   async function backupAll() {
     if (panel.busy) return;
     if (!(await Sync.drive.ready())) return toast("Sign in to Google first");
-    const box = $("#mir-strokes");
-    panel.strokes = !!(box && box.checked);
     panel.busy = true;
+    panel.report = null;
     api.renderPanel();
-    const counts = { saved: 0, same: 0, failed: 0 };
+    const report = [];
+    const add = (name, ok, detail) => report.push({ name, ok, detail });
+    const counts = { saved: 0, same: 0, failed: [] };
     try {
       setMsg("Reading what is already in Drive…", 2);
       await loadIndex(true);
       for (let l = 1; l <= 7; l++) {
-        setMsg(`Downloading vocabulary and grammar, level ${l} of 7…`, 4 + l * 5);
-        await loadVocabLevel(l).catch(() => {});
-        if (l <= 6) await loadGrammar(l).catch(() => {});
+        setMsg(`Downloading vocabulary and grammar, level ${l} of 7…`, 3 + l * 4);
+        let r = await loadVocabLevel(l).catch(() => null);
+        if (!r || !r.list || !r.list.length || r.offline) r = await loadVocabLevel(l, true).catch(() => null);
+        add(`Vocabulary, level ${l}`, !!(r && r.list && r.list.length && !r.offline), r && r.list && r.list.length ? `${r.list.length.toLocaleString()} words` : "could not be downloaded");
+        let g = await loadGrammar(l).catch(() => null);
+        if (!g || !g.length) g = await loadGrammar(l, true).catch(() => null);
+        add(`Grammar, level ${l}`, !!(g && g.length), g && g.length ? `${g.length.toLocaleString()} points` : "could not be downloaded");
       }
-      setMsg("Downloading phrases…", 42);
-      await loadPhrases().catch(() => {});
-      setMsg("Downloading character structure data…", 48);
+      setMsg("Downloading phrases and idioms…", 36);
+      let ph = await loadPhrases().catch(() => null);
+      if (!ph || !ph.length) ph = await loadPhrases(true).catch(() => null);
+      add("Phrases and idioms", !!(ph && ph.length), ph && ph.length ? `${ph.length.toLocaleString()} entries` : "could not be downloaded");
+      setMsg("Downloading character structure data…", 40);
+      let structure = false;
       try {
         await loadModule("decomp");
-        await ensureDecomp();
+        structure = !!(await ensureDecomp());
+        if (!structure) structure = !!(await ensureDecomp(true));
       } catch (e) {}
-      for (const p of LOCAL_DATA) await loadLocalDataset(p, d => d && d.data != null).catch(() => {});
-      setMsg("Downloading the example sentences. This is the largest one…", 55);
+      add("Character structure data", structure, structure ? "downloaded" : "could not be downloaded");
+      for (const p of LOCAL_DATA) {
+        const d = await loadLocalDataset(p, x => x && x.data != null).catch(() => null);
+        add("App data: " + p.replace(/^data\//, "").replace(/\.json$/, ""), !!d, d ? "ready" : "could not be loaded");
+      }
+      setMsg("Downloading the example sentences. This is the largest one…", 46);
       await waitCorpus();
+      if (corpusSize() < 1000 && navigator.onLine !== false) {
+        S.corpusState = "idle";
+        await waitCorpus();
+      }
+      add("Example sentences", corpusSize() >= 1000, `${corpusSize().toLocaleString()} sentences`);
       const entries = (await idb.all()).filter(e => !STROKE_RE.test(e.url));
       let n = 0;
       for (const e of entries) {
         n++;
-        setMsg(`Copying to Drive ${n} of ${entries.length}: ${niceTitle(e.url)}`, 60 + (n / entries.length) * (panel.strokes ? 20 : 38));
+        setMsg(`Copying to Drive ${n} of ${entries.length}: ${niceTitle(e.url)}`, 50 + (n / Math.max(1, entries.length)) * 20);
         try {
           const kind = typeof e.rec.v === "string" ? "text" : "json";
           const r = await put(baseOf(e.url), labelOf(e.url), { url: e.url, kind, t: Date.now(), data: e.rec.v }, sameSite(e.url));
           counts[r === "exists" ? "same" : "saved"]++;
         } catch (err) {
-          counts.failed++;
+          counts.failed.push(niceTitle(e.url));
         }
       }
-      if (panel.strokes) {
-        const chars = Array.from(new Set(Array.from(S.dict.keys()).filter(k => (S.levelOf.get(k) || 9) <= 3).join("").split("")))
-          .filter(isZh)
-          .sort();
-        const existing = (await read("strokes").catch(() => null)) || { data: {} };
-        const map = Object.assign({}, existing.data);
-        const need = chars.filter(c => !map[c]);
-        let got = 0;
-        await pool(need, 8, async c => {
-          const d = await fetchRemote(STROKE_URL(c));
-          if (d) map[c] = d;
-          got++;
-          if (got % 25 === 0 || got === need.length) setMsg(`Downloading stroke data ${got} of ${need.length}…`, 80 + (got / Math.max(1, need.length)) * 15);
-        });
-        if (need.length || !Object.keys(existing.data || {}).length) {
-          setMsg("Copying stroke data to Drive…", 96);
-          try {
-            await put("strokes", "Stroke order data (HSK 1-3)", { url: "strokes", kind: "json", t: Date.now(), data: map }, true);
-            strokeMap = map;
-            counts.saved++;
-          } catch (err) {
-            counts.failed++;
-          }
-        } else counts.same++;
+      const chars = Array.from(new Set(Array.from(S.dict.keys()).concat(Array.from(S.deck.keys()), Object.keys(S.srs)).join("").split("")))
+        .filter(isZh)
+        .sort();
+      const existing = (await read("strokes").catch(() => null)) || { data: {} };
+      const map = Object.assign({}, existing.data);
+      const need = chars.filter(c => !map[c]);
+      let got = 0;
+      await pool(need, 8, async c => {
+        const d = await fetchRemote(STROKE_URL(c));
+        if (d) map[c] = d;
+        got++;
+        if (got % 25 === 0 || got === need.length) setMsg(`Downloading stroke order data ${got.toLocaleString()} of ${need.length.toLocaleString()}…`, 70 + (got / Math.max(1, need.length)) * 22);
+      });
+      const retry = chars.filter(c => !map[c]);
+      for (let i = 0; i < retry.length; i++) {
+        setMsg(`Retrying stroke order data ${i + 1} of ${retry.length}…`, 93);
+        const d = await fetchRemote(STROKE_URL(retry[i]), "json", true);
+        if (d) map[retry[i]] = d;
       }
-      setMsg(`Finished. ${counts.saved} copied now, ${counts.same} were already in Drive${counts.failed ? `, ${counts.failed} failed` : ""}.`, 100);
-      toast(counts.failed ? "Some datasets could not be copied" : "Datasets are backed up in Drive");
+      const missing = chars.filter(c => !map[c]);
+      const added = chars.length - missing.length - Object.keys(existing.data || {}).filter(c => chars.includes(c)).length;
+      if (added > 0 || !panelHas("strokes")) {
+        setMsg("Copying stroke order data to Drive…", 96);
+        try {
+          await put("strokes", "Stroke order data", { url: "strokes", kind: "json", t: Date.now(), data: map }, true);
+          strokeMap = map;
+          counts.saved++;
+        } catch (err) {
+          counts.failed.push("Stroke order data");
+        }
+      } else counts.same++;
+      add("Stroke order data", missing.length === 0, missing.length ? `${missing.length.toLocaleString()} of ${chars.length.toLocaleString()} characters had no data: ${missing.slice(0, 12).join(" ")}${missing.length > 12 ? " …" : ""}` : `${chars.length.toLocaleString()} characters`);
+      setMsg("Checking the copies in Drive…", 98);
+      const after = await loadIndex(true);
+      const lacking = entries.filter(e => !after.has(baseOf(e.url))).map(e => niceTitle(e.url));
+      if (!after.has("strokes") && chars.length) lacking.push("Stroke order data");
+      add("Copies in Drive", lacking.length === 0 && counts.failed.length === 0, lacking.length || counts.failed.length ? `Not copied: ${Array.from(new Set(lacking.concat(counts.failed))).join(", ")}` : `${after.size} dataset${after.size === 1 ? "" : "s"} stored`);
+      const bad = report.filter(x => !x.ok);
+      panel.report = report;
+      Sync.note("dsMissing", bad.length);
+      setMsg(bad.length ? `Finished, but ${bad.length} item${bad.length === 1 ? " is" : "s are"} missing. See the check below.` : `Finished. Everything is backed up: ${counts.saved} copied now, ${counts.same} were already in Drive.`, 100);
+      toast(bad.length ? "Some items are missing, see the check" : "All datasets are backed up in Drive");
     } catch (e) {
       setMsg("Stopped: " + (e.message || "error"));
     } finally {
       await done();
     }
   }
+  const panelHas = base => !!(index && index.has(base));
 
   async function restoreBase(base) {
     const obj = await read(base);
     if (!obj || obj.data == null) return 0;
     if (base === "strokes") {
       strokeMap = obj.data;
-      let n = 0;
-      for (const ch of Object.keys(obj.data)) {
-        await idb.set(STROKE_URL(ch), { t: Date.now(), v: obj.data[ch] });
-        n++;
-      }
-      return n;
+      const chars = Object.keys(obj.data);
+      for (let i = 0; i < chars.length; i += 200) await Promise.all(chars.slice(i, i + 200).map(ch => idb.set(STROKE_URL(ch), { t: Date.now(), v: obj.data[ch] })));
+      return chars.length;
     }
     if (!obj.url) return 0;
     await idb.set(obj.url, { t: Date.now(), v: obj.data });

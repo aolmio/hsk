@@ -853,7 +853,7 @@ Sync.wipeIntent();
 S.deck.forEach(it => (it.upd = Date.now()));
 S.stats = data.stats && typeof data.stats === "object" && data.stats.days ? data.stats : { days: {}, best: 0 };
 S.misc = data.misc && typeof data.misc === "object" ? data.misc : {};
-S.links = Array.isArray(data.links) ? data.links.filter(l => l && l.id && l.a && l.b && l.t).slice(0, 5000).map(l => Object.assign({}, l, { mt: Date.now() })) : [];
+S.links = Array.isArray(data.links) ? data.links.filter(l => l && l.id && l.a && l.b && l.t).slice(0, 20000).map(l => Object.assign({}, l, { mt: Date.now() })) : [];
 persist.links();
 if (data.settings && typeof data.settings === "object") S.settings = Object.assign({}, DEFAULT_SETTINGS, data.settings);
 persist.deck();

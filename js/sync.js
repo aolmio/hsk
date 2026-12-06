@@ -157,10 +157,13 @@ const Sync = (() => {
     return out;
   }
   const LINK_TYPES = ["interact", "intertwine", "contrast"];
-  const linkSig = l => [num(l.mt), l.del ? 1 : 0, l.hide ? 1 : 0, l.t, l.a, l.b, l.note || ""].join("|");
+  const LINK_KINDS = ["synonym", "antonym", "contrast", "related", "goes", "family"];
+  const linkSig = l => [num(l.mt), l.del ? 1 : 0, l.hide ? 1 : 0, l.t, l.k || "", l.s || "", l.a, l.b, l.note || ""].join("|");
   function cleanLink(id, l) {
     if (!l || typeof l !== "object" || !LINK_TYPES.includes(l.t) || typeof l.a !== "string" || typeof l.b !== "string" || !l.a || !l.b) return null;
     const o = { id: String(id).slice(0, 48), a: l.a.slice(0, 60), b: l.b.slice(0, 60), t: l.t, note: String(l.note || "").slice(0, 200), mt: num(l.mt) };
+    if (LINK_KINDS.includes(l.k)) o.k = l.k;
+    if (typeof l.s === "string" && l.s) o.s = l.s.slice(0, 40);
     if (l.del) o.del = true;
     if (l.hide) o.hide = true;
     return o;
@@ -222,7 +225,7 @@ const Sync = (() => {
       }
     });
     Object.keys(p.links || {})
-      .slice(0, 6000)
+      .slice(0, 20000)
       .forEach(k => {
         const l = cleanLink(k, p.links[k]);
         if (l) out.links[l.id] = l;
@@ -1162,7 +1165,7 @@ const Sync = (() => {
     let alert = "";
     if (status === "auth" || needAuth) alert = `<div class="gs-alert bad"><span>Your Google sign-in expired.</span><button class="btn sm primary" data-act="sync-reauth">Sign in again</button></div>`;
     else if (persistent() && !longOn()) alert = `<div class="gs-alert warn"><span>The stay-signed-in helper is ready. Sign in once more on this device to turn it on.</span><button class="btn sm primary" data-act="sync-reauth">Sign in</button></div>`;
-    return `${alert}<div class="gs-tiles">${tile("Sync", statusText(), "Last sync " + ago(st.last), tone())}${tile("Stay signed in", longOn() ? "On" : "Off", longOn() ? "Renews by itself" : "Asks every hour", longOn() ? "ok" : "warn")}${tile("Drive backup", esc(bk), "One file, overwritten", backupInfo && backupInfo.at ? "ok" : "")}${tile("Datasets", (st.dsCount || 0) + " in Drive", "Used if sources fail", st.dsCount ? "ok" : "")}</div>${st.err && !alert ? `<p class="small" style="color:var(--seal)">${esc(st.err)}</p>` : ""}<div class="setting"><div><b>Automatic sync</b><span class="d">A few seconds after changes, when you return to the app, and every few minutes.</span></div><label class="switch"><input type="checkbox" data-act="sync-auto" ${st.auto ? "checked" : ""} aria-label="Automatic sync"><span></span></label></div><div class="row mt"><button class="btn" data-act="sync-disconnect">Sign out of Google</button></div>${diagHTML()}`;
+    return `${alert}<div class="gs-tiles">${tile("Sync", statusText(), "Last sync " + ago(st.last), tone())}${tile("Stay signed in", longOn() ? "On" : "Off", longOn() ? "Renews by itself" : "Asks every hour", longOn() ? "ok" : "warn")}${tile("Drive backup", esc(bk), "One file, overwritten", backupInfo && backupInfo.at ? "ok" : "")}${tile("Datasets", (st.dsCount || 0) + " in Drive", st.dsMissing > 0 ? st.dsMissing + " missing, see Datasets" : st.dsMissing === 0 ? "Complete" : "Used if sources fail", st.dsMissing > 0 ? "warn" : st.dsCount ? "ok" : "")}</div>${st.err && !alert ? `<p class="small" style="color:var(--seal)">${esc(st.err)}</p>` : ""}<div class="setting"><div><b>Automatic sync</b><span class="d">A few seconds after changes, when you return to the app, and every few minutes.</span></div><label class="switch"><input type="checkbox" data-act="sync-auto" ${st.auto ? "checked" : ""} aria-label="Automatic sync"><span></span></label></div><div class="row mt"><button class="btn" data-act="sync-disconnect">Sign out of Google</button></div>${diagHTML()}`;
   }
 
   function backupHTML() {

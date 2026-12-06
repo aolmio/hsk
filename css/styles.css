@@ -771,3 +771,40 @@ button.sem-chip:focus-visible { outline: 3px solid var(--ink); outline-offset: 2
 .gs-ds-row:first-of-type { border-top: 0; }
 .gs-ds-row .grow { flex: 1 1 220px; }
 @media (max-width: 560px) { .gs-account b, .gs-account .d { max-width: 40vw; } .gs-head-actions { width: 100%; justify-content: space-between; } }
+
+.sem-k-synonym { --k: var(--gold); }
+.sem-k-antonym { --k: var(--seal); }
+.sem-k-contrast { --k: #7a4bb0; }
+.sem-k-related { --k: #2f6db3; }
+.sem-k-goes { --k: var(--jade); }
+.sem-k-family { --k: #8a5a44; }
+html[data-theme="dark"] .sem-k-contrast { --k: #b794e8; }
+html[data-theme="dark"] .sem-k-related { --k: #6fa8e8; }
+html[data-theme="dark"] .sem-k-family { --k: #cf9b82; }
+@media (prefers-color-scheme: dark) {
+  html:not([data-theme="light"]) .sem-k-contrast { --k: #b794e8; }
+  html:not([data-theme="light"]) .sem-k-related { --k: #6fa8e8; }
+  html:not([data-theme="light"]) .sem-k-family { --k: #cf9b82; }
+}
+.sem-chip[class*="sem-k-"] { --c: var(--k); }
+.sem-edge[class*="sem-k-"] { stroke: var(--k); }
+.sem-edge.sem-k-antonym { stroke-dasharray: 6 4; }
+.sem-edge.sem-k-contrast { stroke-dasharray: 2 4; stroke-linecap: round; }
+.sem-edge.sem-k-related { stroke-width: 1.2; }
+.sem-edge.sem-k-goes { stroke-dasharray: 10 3 2 3; }
+.sem-node[class*="sem-k-"] rect { stroke: var(--k); }
+.sem-sym circle { fill: var(--surface); stroke: var(--k); stroke-width: 1.5; }
+.sem-sym text { fill: var(--k); font-size: 12px; font-weight: 800; pointer-events: none; }
+.sem-row .chip[class*="sem-k-"] { background: color-mix(in srgb, var(--k) 14%, transparent); color: var(--k); font-weight: 700; }
+.sem-h[class*="sem-k-"] { color: var(--k); }
+.sem-legend { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0.4rem 0; }
+.sem-legend .chip { background: color-mix(in srgb, var(--k) 14%, transparent); color: var(--k); font-weight: 700; }
+.sem-pre { background: var(--sunken); padding: 0.6rem 0.8rem; border-radius: 10px; overflow-x: auto; font-size: 0.85rem; white-space: pre; margin: 0.4rem 0; }
+#map-import-text { min-height: 7rem; resize: vertical; }
+.gs-report { display: grid; gap: 0.35rem; }
+.gs-rep { display: flex; gap: 0.6rem; align-items: flex-start; padding: 0.4rem 0.6rem; border-radius: 10px; background: var(--sunken); }
+.gs-rep.bad { background: color-mix(in srgb, var(--bad) 12%, transparent); }
+.gs-rep-i { font-weight: 800; width: 1.2rem; text-align: center; color: var(--ok); }
+.gs-rep.bad .gs-rep-i { color: var(--bad); }
+.sem-node text.lat, .sem-center text.lat { font-size: 14px; font-family: inherit; }
+.semmap-svg { max-height: 560px; }
